@@ -43,6 +43,7 @@ import com.android.tools.metalava.model.ModifierFlags.Companion.VARARG
 import com.android.tools.metalava.model.ModifierFlags.Companion.VOLATILE
 import com.android.tools.metalava.model.MutableModifierList
 import com.android.tools.metalava.model.ParameterItem
+import com.android.tools.metalava.model.PropertyItem
 import com.android.tools.metalava.model.SkeletonClassItem
 import com.android.tools.metalava.model.SkeletonTypeParameterItem
 import com.android.tools.metalava.model.TypeItem
@@ -188,6 +189,18 @@ internal class TurbineClassBuilder(
                 origin = origin,
                 superClassType = superClassType,
                 interfaceTypes = interfaceTypes,
+                recordComponentItemsFactory =
+                    if (classKind == ClassKind.RECORD)
+                        { classItem ->
+                            createRecordComponents(
+                                classItem,
+                                typeBoundClass.components(),
+                                classTypeItemFactory
+                            )
+                        }
+                    else {
+                        null
+                    },
             )
 
         // Create fields
@@ -198,11 +211,6 @@ internal class TurbineClassBuilder(
 
         // Create constructors
         createConstructors(classItem, typeBoundClass.methods(), classTypeItemFactory)
-
-        // Create record components.
-        if (classKind == ClassKind.RECORD) {
-            createRecordComponents(classItem, typeBoundClass.components(), classTypeItemFactory)
-        }
 
         // Create InnerClasses.
         val children = typeBoundClass.children()
@@ -682,12 +690,17 @@ internal class TurbineClassBuilder(
             // overrides even if they specify their elements in different orders.
             .sortedWith(ClassOrVariableTypeItem.fullNameComparator)
 
+    /**
+     * Create the [PropertyItem]s used to model record components.
+     *
+     * Must be called before creating any other members of [classItem].
+     */
     private fun createRecordComponents(
-        classItem: SkeletonClassItem,
+        classItem: ClassItem,
         components: List<TypeBoundClass.RecordComponentInfo>,
         classTypeItemFactory: TurbineTypeItemFactory,
-    ) {
-        for ((index, componentInfo) in components.withIndex()) {
+    ) =
+        components.mapIndexed { index, componentInfo ->
             val modifiers =
                 createModifiers(
                     ItemKind.PROPERTY,
@@ -698,21 +711,15 @@ internal class TurbineClassBuilder(
 
             val type = classTypeItemFactory.getGeneralType(componentInfo.type())
 
-            val propertyItem =
-                itemFactory.createRecordComponentItem(
-                    fileLocation = classItem.fileLocation,
-                    modifiers = modifiers,
-                    name = componentInfo.name(),
-                    containingClass = classItem,
-                    type = type,
-                    recordComponentIndex = index,
-                )
-
-            classItem.addProperty(propertyItem)
+            itemFactory.createRecordComponentItem(
+                fileLocation = classItem.fileLocation,
+                modifiers = modifiers,
+                name = componentInfo.name(),
+                containingClass = classItem,
+                type = type,
+                recordComponentIndex = index,
+            )
         }
-
-        classItem.initializeRecordComponents()
-    }
 
     /** Get an [ItemDocumentationFactory] for [decl] in [classItem]. */
     private fun itemDocumentationFactoryForDecl(classItem: ClassItem, decl: Tree?) =

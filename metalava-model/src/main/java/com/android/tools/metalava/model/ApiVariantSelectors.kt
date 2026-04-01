@@ -18,8 +18,8 @@ package com.android.tools.metalava.model
 
 import com.android.tools.metalava.reporter.Issues
 
-/** A factory that will create an [ApiVariantSelectors] for a specific [Item]. */
-typealias ApiVariantSelectorsFactory = (Item) -> ApiVariantSelectors
+/** A factory that will create an [ApiVariantSelectors] for a specific [SelectableItem]. */
+typealias ApiVariantSelectorsFactory = (SelectableItem) -> ApiVariantSelectors
 
 /** Contains properties that select which, if any, variant of an API an [Item] belongs in. */
 sealed class ApiVariantSelectors {
@@ -88,30 +88,34 @@ sealed class ApiVariantSelectors {
         /**
          * An [ApiVariantSelectors] factory that will always return an immutable
          * [ApiVariantSelectors]. It will return `false` for all the properties and throw an error
-         * on any attempt to set a property.
+         * on any attempt to set a property, or if [ApiVariantSelectors.inheritInto] is called.
          */
         val IMMUTABLE_FACTORY: ApiVariantSelectorsFactory = { Immutable }
 
         /**
          * An [ApiVariantSelectors] factory that will return a new, mutable, [ApiVariantSelectors]
          * for each [SelectableItem].
-         *
-         * This cannot be used on an [Item] that is not a [SelectableItem], use [IMMUTABLE_FACTORY]
-         * instead.
          */
-        val MUTABLE_FACTORY: ApiVariantSelectorsFactory = {
-            if (it is SelectableItem) Mutable(it)
-            else error("Cannot create Mutable for non-SelectableItem, use Immutable instead")
+        val MUTABLE_FACTORY: ApiVariantSelectorsFactory = { Mutable(it) }
+
+        /**
+         * An [ApiVariantSelectors] factory for use by [RecordComponentItem]s that will return a
+         * [RecordComponentSelectors] instance.
+         */
+        val RECORD_COMPONENT_FACTORY: ApiVariantSelectorsFactory = {
+            if (it is RecordComponentItem) RecordComponentSelectors(it)
+            else error("Cannot create RecordComponentSelectors for non-RecordComponentItem")
         }
     }
 
     /**
-     * An immutable [ApiVariantSelectors] that will return `false` for all the properties and fail
-     * on any attempt to set the `var` properties.
+     * Base class for [ApiVariantSelectors] that do not allow hiding of [SelectableItem]s.
+     *
+     * The implementation of [ApiVariantSelectors] properties return values that will prevent
+     * [SelectableItem]s from being hidden in any way. Attempting to mutate them may result in an
+     * error being thrown.
      */
-    @Suppress("ConvertObjectToDataObject") // Requires language level 1.9
-    private object Immutable : ApiVariantSelectors() {
-
+    private abstract class BaseNotHideableSelectors : ApiVariantSelectors() {
         override val originallyHidden: Boolean
             get() = false
 
@@ -142,10 +146,49 @@ sealed class ApiVariantSelectors {
             get() = Showability.NO_EFFECT
 
         override fun duplicate(item: Item): ApiVariantSelectors = this
+    }
 
+    /**
+     * An immutable [ApiVariantSelectors] that will return `false` for all the properties and fail
+     * on any attempt to set the `var` properties.
+     */
+    private object Immutable : BaseNotHideableSelectors() {
         override fun inheritInto() = error("Cannot inheritInto() $this")
 
         override fun toString() = "Immutable"
+    }
+
+    /**
+     * An [ApiVariantSelectors] specifically for record components.
+     *
+     * It will report issues if any attempt is made to hide [item] or to include it in a specific
+     * API surface.
+     */
+    private class RecordComponentSelectors(private val item: SelectableItem) :
+        BaseNotHideableSelectors() {
+        private var inheritIntoWasCalled = false
+
+        override fun inheritInto() {
+            if (inheritIntoWasCalled) return
+            inheritIntoWasCalled = true
+
+            if (item.wasOriginallyHidden()) {
+                item.codebase.reporter.report(
+                    Issues.HIDING_RECORD_COMPONENT,
+                    item,
+                    "Cannot hide ${item.describe()} as record components are an indivisible part of a record class"
+                )
+            }
+        }
+
+        override fun toString() = buildString {
+            append(item.describe())
+            append(" {\n")
+            append("    inheritIntoWasCalled=")
+            append(inheritIntoWasCalled)
+            append(",\n")
+            append("}")
+        }
     }
 
     /**
@@ -265,7 +308,7 @@ sealed class ApiVariantSelectors {
                     // The item is originally hidden if the Javadoc contains @hide or similar, or
                     // it is tagged with a hide annotation. That is true even if the hide annotation
                     // is superseded by a show annotation.
-                    item.documentation?.isHidden == true || item.hasHideAnnotation()
+                    item.wasOriginallyHidden()
                 }
 
         override var inheritableHidden: Boolean
@@ -336,7 +379,7 @@ sealed class ApiVariantSelectors {
             get() =
                 _showability
                     ?: let {
-                        _showability = item.codebase.annotationManager.getShowabilityForItem(item)
+                        _showability = item.computeShowability()
                         _showability!!
                     }
 
@@ -631,3 +674,14 @@ sealed class ApiVariantSelectors {
             }
     }
 }
+
+/**
+ * Check to see whether this [SelectableItem] was originally hidden, i.e. either had `@hide` block
+ * tag in the documentation or was annotated with a hide annotation.
+ */
+private fun SelectableItem.wasOriginallyHidden(): Boolean =
+    documentation?.isHidden == true || hasHideAnnotation()
+
+/** Compute the [Showability] of this [SelectableItem]. */
+private fun SelectableItem.computeShowability(): Showability =
+    codebase.annotationManager.getShowabilityForItem(this)
