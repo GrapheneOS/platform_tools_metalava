@@ -125,6 +125,7 @@ Available Issues                             |  Category                        
   InternalClasses                            |  api_lint                             |   error
   InternalError                              |  unknown                              |   error
   InternalField                              |  api_lint                             |   error
+  InvalidAnnotationBinding                   |  api_lint                             |   error
   InvalidBlockTagUse                         |  documentation                        |   error
   InvalidDevicePolicyAnnotation              |  documentation                        |   error
   InvalidDocThrowsType                       |  documentation                        |   error
@@ -164,12 +165,12 @@ Available Issues                             |  Category                        
   MissingBuildMethod                         |  api_lint                             |   warning
   MissingColumn                              |  documentation                        |   warning
   MissingEnvironmentsValue                   |  api_lint                             |   error
-  MissingFromValue                           |  api_lint                             |   error
   MissingGetterMatchingBuilder               |  api_lint                             |   warning
   MissingInnerNullability                    |  api_lint                             |   hidden
   MissingJvmstatic                           |  api_lint                             |   warning
   MissingNullability                         |  api_lint                             |   error
   MissingPermission                          |  documentation                        |   error
+  MissingRequiredAttribute                   |  api_lint                             |   error
   MultipleThreadAnnotations                  |  documentation                        |   error
   MutableBareField                           |  api_lint                             |   error
   NoByteOrShort                              |  api_lint                             |   warning

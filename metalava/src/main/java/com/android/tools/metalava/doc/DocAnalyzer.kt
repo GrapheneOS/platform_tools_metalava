@@ -27,6 +27,9 @@ import com.android.tools.metalava.apilevels.ApiVersion
 import com.android.tools.metalava.cli.common.ExecutionEnvironment
 import com.android.tools.metalava.containsNullWord
 import com.android.tools.metalava.doc.annotationhandlers.EnumPolicyAnnotationHandler
+import com.android.tools.metalava.doc.annotationhandlers.IntegerPolicyAnnotationHandler
+import com.android.tools.metalava.doc.annotationhandlers.ListOfStringPolicyAnnotationHandler
+import com.android.tools.metalava.doc.annotationhandlers.StringPolicyAnnotationHandler
 import com.android.tools.metalava.model.ANDROIDX_ANNOTATION_PREFIX
 import com.android.tools.metalava.model.ANDROIDX_FLOAT_RANGE
 import com.android.tools.metalava.model.ANDROIDX_INT_RANGE
@@ -45,6 +48,7 @@ import com.android.tools.metalava.model.MethodItem
 import com.android.tools.metalava.model.PackageItem
 import com.android.tools.metalava.model.ParameterItem
 import com.android.tools.metalava.model.SelectableItem
+import com.android.tools.metalava.model.annotation.binding.bindTo
 import com.android.tools.metalava.model.doc.DocContentOwner
 import com.android.tools.metalava.model.getCallableParameterDescriptorUsingDots
 import com.android.tools.metalava.model.value.ArrayElementValue
@@ -81,7 +85,7 @@ typealias ApiVersionLabelProvider = (ApiVersion) -> String
  *   deprecation versions.
  * - Transferring docs from hidden super methods.
  * - Performing tweaks for common documentation mistakes, such as ending the first sentence with ",
- *   e.g. " where javadoc will sadly see the ". " and think "aha, that's the end of the sentence!"
+ *   e.g. " where Javadoc will sadly see the ". " and think "aha, that's the end of the sentence!"
  *   (It works around this by replacing the space with &nbsp;.)
  */
 class DocAnalyzer(
@@ -131,11 +135,11 @@ class DocAnalyzer(
         }
 
     private fun documentsFromAnnotations() {
-        // Note: Doclava1 inserts its own javadoc parameters into the documentation,
-        // which is then later processed by javadoc to insert actual descriptions.
+        // Note: Doclava1 inserts its own Javadoc parameters into the documentation,
+        // which is then later processed by Javadoc to insert actual descriptions.
         // This indirection makes the actual descriptions of the annotations more
         // configurable from a separate file -- but since this tool isn't hooked
-        // into javadoc anymore (and is going to be used by for example Dokka too)
+        // into Javadoc anymore (and is going to be used by for example Dokka too)
         // instead metalava will generate the descriptions directly in-line into the
         // docs.
         //
@@ -232,6 +236,18 @@ class DocAnalyzer(
                             EnumPolicyAnnotationHandler(codebase, reporter, filterReference)
                                 .processPolicyAnnotation(annotation, item)
                                 .let { appendDocumentation(it, item, returnValue = false) }
+                        "android.processor.devicepolicy.StringPolicyDefinition" ->
+                            StringPolicyAnnotationHandler(codebase, reporter, filterReference)
+                                .processPolicyAnnotation(annotation, item)
+                                .let { appendDocumentation(it, item, returnValue = false) }
+                        "android.processor.devicepolicy.IntegerPolicyDefinition" ->
+                            IntegerPolicyAnnotationHandler(codebase, reporter, filterReference)
+                                .processPolicyAnnotation(annotation, item)
+                                .let { appendDocumentation(it, item, returnValue = false) }
+                        "android.processor.devicepolicy.ListOfStringPolicyDefinition" ->
+                            ListOfStringPolicyAnnotationHandler(codebase, reporter, filterReference)
+                                .processPolicyAnnotation(annotation, item)
+                                .let { appendDocumentation(it, item, returnValue = false) }
                         "androidx.annotation.RequiresPermission" ->
                             handleRequiresPermission(annotation, item)
                         ANDROIDX_INT_RANGE,
@@ -281,7 +297,7 @@ class DocAnalyzer(
                  */
                 private fun handleKotlinDeprecation(annotation: AnnotationItem, item: Item) {
                     // Ignore Items without documentation.
-                    item as? SelectableItem ?: return
+                    if (item !is SelectableItem) return
                     val documentation = item.documentation ?: return
 
                     // Drop out if it already has a deprecated Javadoc tag.
@@ -579,29 +595,15 @@ class DocAnalyzer(
                     annotationItem: AnnotationItem,
                     item: Item
                 ) {
-                    val environmentsValue =
-                        annotationItem
-                            .findAttribute("environments")
-                            ?.value
-                            ?.asFlatList()
-                            ?.firstOrNull()
-                            ?.asString()
-                    val fromValue = annotationItem.findAttribute("from")?.value?.asInt()
+                    val proxy = annotationItem.bindTo<RestrictedForEnvironmentProxy>(item) ?: return
+                    val environmentsValue = proxy.environments.firstOrNull()
+                    val fromValue = proxy.from
 
                     if (environmentsValue == null) {
                         reporter.report(
                             Issues.MISSING_ENVIRONMENTS_VALUE,
                             item,
                             "Missing 'environments' value for @RestrictedForEnvironment annotation"
-                        )
-                        return
-                    }
-
-                    if (fromValue == null) {
-                        reporter.report(
-                            Issues.MISSING_FROM_VALUE,
-                            item,
-                            "Missing 'from' value for @RestrictedForEnvironment annotation"
                         )
                         return
                     }
@@ -708,30 +710,6 @@ class DocAnalyzer(
         descriptionOwner.append(tagDescription)
     }
 
-    private fun stripLeadingAsterisks(s: String): String {
-        if (s.contains("*")) {
-            val sb = StringBuilder(s.length)
-            var strip = true
-            for (c in s) {
-                if (strip) {
-                    if (c.isWhitespace() || c == '*') {
-                        continue
-                    } else {
-                        strip = false
-                    }
-                } else {
-                    if (c == '\n') {
-                        strip = true
-                    }
-                }
-                sb.append(c)
-            }
-            return sb.toString()
-        }
-
-        return s
-    }
-
     fun applyApiVersions(apiVersionsFile: File) {
         val apiLookup =
             getApiLookup(
@@ -803,7 +781,7 @@ class DocAnalyzer(
     }
 
     /**
-     * Add [blockTagType] with [content] to the [item]'s [Item.documentation].
+     * Add [blockTagType] with [content] to the [item]'s [SelectableItem.documentation].
      *
      * If there is an existing [blockTagType] then an [Issues.FORBIDDEN_TAG] error will be reported,
      * and it will be removed. Irrespective of that a new [blockTagType] will be added with some
@@ -1033,7 +1011,7 @@ private fun createSymbolToSdkExtSinceMap(xmlFile: File): Map<String, SdkAndVersi
     data class OuterClass(val name: String, val idAndVersion: IdAndVersion?)
 
     val sdkExtensionsById = mutableMapOf<Int, SdkExtension>()
-    var lastSeenClass: OuterClass? = null
+    lateinit var lastSeenClass: OuterClass
     val elementToIdAndVersionMap = mutableMapOf<String, IdAndVersion>()
     val memberTags = listOf("class", "method", "field")
     val parser = SAXParserFactory.newDefaultInstance().newSAXParser()
@@ -1105,7 +1083,7 @@ private fun createSymbolToSdkExtSinceMap(xmlFile: File): Map<String, SdkAndVersi
                             lastSeenClass =
                                 OuterClass(name.replace('/', '.').replace('$', '.'), idAndVersion)
                             if (idAndVersion != null) {
-                                elementToIdAndVersionMap[lastSeenClass!!.name] = idAndVersion
+                                elementToIdAndVersionMap[lastSeenClass.name] = idAndVersion
                             }
                         }
                         "method",
@@ -1116,27 +1094,21 @@ private fun createSymbolToSdkExtSinceMap(xmlFile: File): Map<String, SdkAndVersi
                                     // to
                                     // name of class instead, and strip signature: '<init>()V' ->
                                     // 'Foo'
-                                    lastSeenClass!!.name.substringAfterLast('.')
+                                    lastSeenClass.name.substringAfterLast('.')
                                 } else {
                                     // strip signature: 'foo()V' -> 'foo'
                                     name.substringBefore('(')
                                 }
-                            val element = "${lastSeenClass!!.name}#$shortName"
+                            val element = "${lastSeenClass.name}#$shortName"
                             if (idAndVersion != null) {
                                 elementToIdAndVersionMap[element] = idAndVersion
-                            } else if (sdksList == null && lastSeenClass!!.idAndVersion != null) {
+                            } else if (sdksList == null && lastSeenClass.idAndVersion != null) {
                                 // The method/field does not have an `sdks` attribute so fall back
                                 // to the idAndVersion from the containing class.
-                                elementToIdAndVersionMap[element] = lastSeenClass!!.idAndVersion!!
+                                elementToIdAndVersionMap[element] = lastSeenClass.idAndVersion!!
                             }
                         }
                     }
-                }
-            }
-
-            override fun endElement(uri: String, localName: String, qualifiedName: String) {
-                if (qualifiedName == "class") {
-                    lastSeenClass = null
                 }
             }
         }

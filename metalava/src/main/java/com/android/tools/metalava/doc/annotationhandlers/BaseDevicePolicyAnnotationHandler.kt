@@ -23,7 +23,6 @@ import com.android.tools.metalava.model.SelectableItem
 import com.android.tools.metalava.model.value.AnnotationValue
 import com.android.tools.metalava.model.value.asBoolean
 import com.android.tools.metalava.model.value.asInt
-import com.android.tools.metalava.model.value.asString
 import com.android.tools.metalava.reporter.Issues
 import com.android.tools.metalava.reporter.Reporter
 import java.util.function.Predicate
@@ -42,63 +41,29 @@ abstract class BaseDevicePolicyAnnotationHandler(
     /** Processes a policy annotation and returns a documentation string. */
     abstract fun processPolicyAnnotation(annotation: AnnotationItem, item: Item): String
 
-    /**
-     * Converts scope ID ({@link android.processor.devicepolicy.PolicyDefinition#allowedScopes}) to
-     * a human-readable name.
-     */
-    protected fun getScopeName(scope: Int): String {
-        return PolicyScope.fromId(scope)?.scopeName ?: scope.toString()
-    }
-
-    /**
-     * Converts resource type ({@link
-     * android.processor.devicepolicy.PolicyDefinition#allowedResource}) to a human-readable name.
-     */
-    protected fun getResourceName(resource: Int): String {
-        return PolicyResource.fromId(resource)?.resourceName ?: resource.toString()
+    /** A helper function to format the allow/disallow status of a field. */
+    protected fun StringBuilder.appendAllowed(
+        name: String,
+        allowed: Boolean,
+        leadingSpaces: String = "   ",
+    ) {
+        append("$leadingSpaces<li>$name: ${if (allowed) "Allowed" else "Not allowed"}</li>\n")
     }
 
     /** Report missing required fields inside the annotation. */
+    // TODO(b/499055608): This should not be necessary once all subclasses have switched to using
+    //  bindTo(...). Remove once it is unused.
     protected fun reportOnMissingFields(fieldName: String, item: Item) {
-        reporter.report(
-            Issues.INVALID_DEVICE_POLICY_ANNOTATION,
-            item,
-            "Missing required field '$fieldName' inside $item"
-        )
+        reporter.reportOnMissingFields(fieldName, item)
     }
 
     /** Extension to report an issue if the value is null. */
+    // TODO(b/499055608): This should not be necessary once all subclasses have switched to using
+    //  bindTo(...). Remove once it is unused.
     protected fun <T> T?.elseReportMissing(item: Item, name: String): T? {
         if (this == null) reportOnMissingFields(name, item)
         return this
     }
-
-    enum class PolicyScope(val scopeName: String, val id: Int) {
-        USER("User", 1),
-        DEVICE("Device", 2),
-        PARENT_USER("Parent User", 3);
-
-        companion object {
-            fun fromId(id: Int): PolicyScope? = entries.firstOrNull { it.id == id }
-        }
-    }
-
-    enum class PolicyResource(val resourceName: String, val id: Int) {
-        DEVICE_WIDE("Device Wide", 1),
-        PER_USER("Per User", 2);
-
-        companion object {
-            fun fromId(id: Int): PolicyResource? = entries.firstOrNull { it.id == id }
-        }
-    }
-}
-
-/**
- * Helper to retrieve string type attribute's value of an annotation (e.g. {@link
- * android.processor.devicepolicy.PolicyDefinition#allowedScopes}).
- */
-fun AnnotationItem.getStringAttribute(name: String): String? {
-    return findAttribute(name)?.value?.asString()
 }
 
 /**
@@ -123,4 +88,13 @@ fun AnnotationItem.getBooleanAttribute(name: String): Boolean? {
  */
 fun AnnotationItem.getPolicyDefinitionAttribute(name: String): AnnotationItem? {
     return (findAttribute(name)?.value as? AnnotationValue)?.annotationItem
+}
+
+/** Report missing required fields inside the annotation. */
+fun Reporter.reportOnMissingFields(fieldName: String, item: Item) {
+    report(
+        Issues.INVALID_DEVICE_POLICY_ANNOTATION,
+        item,
+        "Missing required field '$fieldName' inside $item"
+    )
 }

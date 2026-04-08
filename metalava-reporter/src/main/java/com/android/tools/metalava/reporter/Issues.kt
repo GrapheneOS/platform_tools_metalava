@@ -123,6 +123,8 @@ object Issues {
     val HIDING_RECORD_COMPONENT by Issue(Severity.ERROR, Category.API_LINT)
 
     // Metalava warnings (not from doclava)
+    val INVALID_ANNOTATION_BINDING by Issue(Severity.ERROR, Category.API_LINT)
+    val MISSING_REQUIRED_ATTRIBUTE by Issue(Severity.ERROR, Category.API_LINT)
 
     val INVALID_FEATURE_ENFORCEMENT by Issue(Severity.ERROR, Category.DOCUMENTATION)
 
@@ -281,7 +283,6 @@ object Issues {
     val CONDITIONAL_REQUIRES_PERMISSION_NOT_EXPLAINED by Issue(Severity.HIDDEN, Category.API_LINT)
     val VALUE_CLASS_DEFINITION by Issue(Severity.ERROR, Category.API_LINT)
     val MISSING_ENVIRONMENTS_VALUE by Issue(Severity.ERROR, Category.API_LINT)
-    val MISSING_FROM_VALUE by Issue(Severity.ERROR, Category.API_LINT)
     val INHERIT_CHANGES_SIGNATURE by Issue(Severity.WARNING_ERROR_WHEN_NEW)
     val DATA_CLASS_DEFINITION by Issue(Severity.HIDDEN, Category.API_LINT)
     // TODO(b/165356974): set this to error once AndroidX selectively opts-in for projects that
