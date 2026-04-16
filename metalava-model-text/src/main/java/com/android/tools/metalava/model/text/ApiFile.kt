@@ -206,12 +206,26 @@ sealed class SignatureFile {
 @MetalavaApi
 class ApiFile
 private constructor(
-    private val assembler: TextCodebaseAssembler,
+    /** Location to use for the created [Codebase]. */
+    codebaseLocation: File,
+    /** Description to use for the created [Codebase]. */
+    codebaseDescription: String,
+    /** [Codebase.Config] to use for the created [Codebase]. */
+    codebaseConfig: Codebase.Config,
+    /** [ClassPathResolver] to use for the created [Codebase]. */
+    classPathResolver: ClassPathResolver?,
     private val formatForLegacyFiles: FileFormat?,
     private val allowClassModifierChanges: Boolean,
     /** The [TargetLanguageSet] to use if an item does not have one specified. */
     private val defaultTargetLanguageSet: Set<TargetLanguage> = TargetLanguageSet.ALL,
 ) {
+    private val assembler =
+        TextCodebaseAssembler.createAssembler(
+            codebaseLocation,
+            codebaseDescription,
+            codebaseConfig,
+            classPathResolver
+        )
 
     private val codebase = assembler.codebase
 
@@ -341,33 +355,19 @@ private constructor(
                             append(classPathResolver)
                         }
                     }
-            val assembler =
-                TextCodebaseAssembler.createAssembler(
-                    location = signatureFiles[0].file,
-                    description = actualDescription,
+            val parser =
+                ApiFile(
+                    codebaseLocation = signatureFiles[0].file,
+                    codebaseDescription = actualDescription,
                     codebaseConfig = codebaseConfig,
                     classPathResolver = classPathResolver,
+                    formatForLegacyFiles = formatForLegacyFiles,
+                    allowClassModifierChanges = allowClassModifierChanges
                 )
-            val parser = ApiFile(assembler, formatForLegacyFiles, allowClassModifierChanges)
-            val apiSurfaces = codebaseConfig.apiSurfaces
-            var first = true
-            for (signatureFile in signatureFiles) {
-                val file = signatureFile.file
-                val apiText = signatureFile.readContents()
-                val apiVariant = signatureFile.apiVariantFor(apiSurfaces)
-                parser.parseApiSingleFile(
-                    appending = !first,
-                    path = file.toPath(),
-                    apiText = apiText,
-                    apiVariant = apiVariant,
-                )
-                first = false
-            }
-
-            parser.performAnyDeferredMerges()
+            parser.parseMultipleFiles(signatureFiles)
 
             apiStatsConsumer(parser.stats)
-            return assembler.codebase
+            return parser.codebase
         }
 
         /**
@@ -390,86 +390,49 @@ private constructor(
                 if (commonSignatureFile != null) {
                     // When there is a common source set, each other signature file is parsed as an
                     // extension on common.
-                    val commonSourceSet =
-                        apiFileForBaseSourceSet(commonSignatureFile, codebaseConfig).codebase
-                    signatureFiles.associateBy(
-                        { signatureFile -> signatureFile.file.nameWithoutExtension },
-                        { signatureFile ->
-                            if (signatureFile == commonSignatureFile) {
-                                commonSourceSet
-                            } else {
-                                apiFileForExtensionSourceSet(
-                                        extensionSignatureFile = signatureFile,
-                                        baseSignatureFile = commonSignatureFile,
-                                        codebaseConfig,
-                                    )
-                                    .codebase
-                            }
+                    val commonNameToSourceSet = parseSourceSet(codebaseConfig, commonSignatureFile)
+                    signatureFiles.associate { signatureFile ->
+                        if (signatureFile == commonSignatureFile) {
+                            commonNameToSourceSet
+                        } else {
+                            parseSourceSet(codebaseConfig, signatureFile, commonSignatureFile)
                         }
-                    )
+                    }
                 } else {
                     // When there is no common source set, each signature file is parsed separately.
-                    signatureFiles.associateBy(
-                        { signatureFile -> signatureFile.file.nameWithoutExtension },
-                        { signatureFile ->
-                            apiFileForBaseSourceSet(signatureFile, codebaseConfig).codebase
-                        }
-                    )
+                    signatureFiles.associate { signatureFile ->
+                        parseSourceSet(codebaseConfig, signatureFile)
+                    }
                 }
             return MultiplatformCodebase(sourceSetToCodebase)
         }
 
-        /** Parses a [signatureFile] as a single source set of a [MultiplatformCodebase]. */
-        private fun apiFileForBaseSourceSet(
-            signatureFile: SignatureFile,
+        /**
+         * Parses the [sourceSetSignatureFile], returning a pair of the name of the source set to
+         * the [Codebase] for the source set.
+         *
+         * If [baseSignatureFile] is not null, it is parsed first with [sourceSetSignatureFile]
+         * treated as an extension.
+         */
+        private fun parseSourceSet(
             codebaseConfig: Codebase.Config,
-        ): ApiFile {
-            val assembler =
-                TextCodebaseAssembler.createAssembler(
-                    location = signatureFile.file,
-                    description =
-                        "Codebase for source set ${signatureFile.file.nameWithoutExtension}",
-                    codebaseConfig = codebaseConfig,
-                    classPathResolver = null,
-                )
+            sourceSetSignatureFile: SignatureFile,
+            baseSignatureFile: SignatureFile? = null,
+        ): Pair<String, Codebase> {
+            val name = sourceSetSignatureFile.file.nameWithoutExtension
             val parser =
                 ApiFile(
-                    assembler = assembler,
+                    codebaseLocation = sourceSetSignatureFile.file,
+                    codebaseDescription = "Codebase for source set $name",
+                    codebaseConfig = codebaseConfig,
+                    classPathResolver = null,
                     formatForLegacyFiles = null,
                     allowClassModifierChanges = true,
                     defaultTargetLanguageSet = TargetLanguageSet.KOTLIN_ONLY,
                 )
-            parser.parseApiSingleFile(
-                appending = false,
-                path = signatureFile.file.toPath(),
-                apiText = signatureFile.readContents(),
-                apiVariant = signatureFile.apiVariantFor(codebaseConfig.apiSurfaces)
-            )
-            parser.performAnyDeferredMerges()
-            return parser
-        }
-
-        /**
-         * Parses the [extensionSignatureFile] as a delta on [baseSignatureFile] to represent one
-         * source set of a [MultiplatformCodebase].
-         *
-         * The [baseSignatureFile] will be parsed each time this function is called to avoid
-         * conflicts between the state of each source set [Codebase].
-         */
-        private fun apiFileForExtensionSourceSet(
-            extensionSignatureFile: SignatureFile,
-            baseSignatureFile: SignatureFile,
-            codebaseConfig: Codebase.Config,
-        ): ApiFile {
-            val parser = apiFileForBaseSourceSet(baseSignatureFile, codebaseConfig)
-            parser.parseApiSingleFile(
-                appending = true,
-                path = extensionSignatureFile.file.toPath(),
-                apiText = extensionSignatureFile.readContents(),
-                apiVariant = extensionSignatureFile.apiVariantFor(codebaseConfig.apiSurfaces)
-            )
-            parser.performAnyDeferredMerges()
-            return parser
+            // Parse the base file first if it exists.
+            parser.parseMultipleFiles(listOfNotNull(baseSignatureFile) + sourceSetSignatureFile)
+            return name to parser.codebase
         }
 
         /**
@@ -596,6 +559,29 @@ private constructor(
         // This is safe because unlike `emit` which is Boolean the `selectedApiVariants` property is
         // a set of ApiVariants and this just adds an ApiVariant.
         markSelectedApiVariant()
+    }
+
+    /**
+     * Parses all the [signatureFiles], treating the first file as the base API and all other files
+     * as extensions.
+     */
+    private fun parseMultipleFiles(signatureFiles: List<SignatureFile>) {
+        val apiSurfaces = codebase.config.apiSurfaces
+        var first = true
+        for (signatureFile in signatureFiles) {
+            val file = signatureFile.file
+            val apiText = signatureFile.readContents()
+            val apiVariant = signatureFile.apiVariantFor(apiSurfaces)
+            parseApiSingleFile(
+                appending = !first,
+                path = file.toPath(),
+                apiText = apiText,
+                apiVariant = apiVariant,
+            )
+            first = false
+        }
+
+        performAnyDeferredMerges()
     }
 
     private fun parseApiSingleFile(

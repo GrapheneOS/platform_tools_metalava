@@ -26,8 +26,8 @@ import com.android.tools.metalava.model.PrimitiveTypeItem.Primitive
 import com.android.tools.metalava.model.annotation.AnnotationFilter
 import com.android.tools.metalava.model.annotation.DefaultAnnotationManager
 import com.android.tools.metalava.model.noOpAnnotationManager
-import com.android.tools.metalava.model.provider.Capability
-import com.android.tools.metalava.model.testing.RequiresCapabilities
+import com.android.tools.metalava.model.provider.InputFormat
+import com.android.tools.metalava.model.testing.SupportedInputFormats
 import com.android.tools.metalava.model.testing.classTypeItem
 import com.android.tools.metalava.model.testing.testTypeString
 import com.android.tools.metalava.model.testing.value.annotationItem
@@ -108,9 +108,9 @@ class CommonAnnotationItemTest : BaseModelTest() {
         assertEquals(expectedLocations.trimIndent(), actualLocations)
     }
 
-    @RequiresCapabilities(Capability.JAVA)
+    @SupportedInputFormats(InputFormat.JAVA)
     @Test
-    fun `annotation location (java)`() {
+    fun `annotation location - java`() {
         runCodebaseTest(
             inputSet(
                 lineBefore,
@@ -157,9 +157,9 @@ class CommonAnnotationItemTest : BaseModelTest() {
         }
     }
 
-    @RequiresCapabilities(Capability.KOTLIN)
+    @SupportedInputFormats(InputFormat.KOTLIN)
     @Test
-    fun `annotation location (kotlin)`() {
+    fun `annotation location - kotlin`() {
         runCodebaseTest(
             inputSet(
                 lineBefore,
@@ -245,6 +245,7 @@ class CommonAnnotationItemTest : BaseModelTest() {
         }
     }
 
+    @SupportedInputFormats(InputFormat.SIGNATURE, InputFormat.JAVA)
     @Test
     fun `annotation with annotation values`() {
         runCodebaseTest(
@@ -308,6 +309,7 @@ class CommonAnnotationItemTest : BaseModelTest() {
         }
     }
 
+    @SupportedInputFormats(InputFormat.SIGNATURE, InputFormat.JAVA)
     @Test
     fun `annotation with boolean values`() {
         runCodebaseTest(
@@ -362,6 +364,7 @@ class CommonAnnotationItemTest : BaseModelTest() {
         }
     }
 
+    @SupportedInputFormats(InputFormat.SIGNATURE, InputFormat.JAVA)
     @Test
     fun `annotation with char values`() {
         runCodebaseTest(
@@ -416,6 +419,7 @@ class CommonAnnotationItemTest : BaseModelTest() {
         }
     }
 
+    @SupportedInputFormats(InputFormat.SIGNATURE, InputFormat.JAVA)
     @Test
     fun `annotation with class values`() {
         runCodebaseTest(
@@ -481,6 +485,7 @@ class CommonAnnotationItemTest : BaseModelTest() {
         }
     }
 
+    @SupportedInputFormats(InputFormat.SIGNATURE, InputFormat.JAVA)
     @Test
     fun `annotation with number values`() {
         runCodebaseTest(
@@ -605,6 +610,7 @@ class CommonAnnotationItemTest : BaseModelTest() {
         }
     }
 
+    @SupportedInputFormats(InputFormat.SIGNATURE, InputFormat.JAVA)
     @Test
     fun `annotation with string values`() {
         runCodebaseTest(
@@ -659,6 +665,7 @@ class CommonAnnotationItemTest : BaseModelTest() {
         }
     }
 
+    @SupportedInputFormats(InputFormat.SIGNATURE, InputFormat.JAVA)
     @Test
     fun `annotation array values with single element`() {
         runCodebaseTest(
@@ -705,6 +712,7 @@ class CommonAnnotationItemTest : BaseModelTest() {
         }
     }
 
+    @SupportedInputFormats(InputFormat.SIGNATURE, InputFormat.JAVA)
     @Test
     fun `annotation array values with single array element`() {
         runCodebaseTest(
@@ -751,6 +759,7 @@ class CommonAnnotationItemTest : BaseModelTest() {
         }
     }
 
+    @SupportedInputFormats(InputFormat.SIGNATURE, InputFormat.JAVA)
     @Test
     fun `annotation with enum values`() {
         runCodebaseTest(
@@ -830,6 +839,7 @@ class CommonAnnotationItemTest : BaseModelTest() {
         }
     }
 
+    @SupportedInputFormats(InputFormat.SIGNATURE, InputFormat.JAVA)
     @Test
     fun `annotation with constant literal value in int attribute`() {
         runCodebaseTest(
@@ -878,6 +888,7 @@ class CommonAnnotationItemTest : BaseModelTest() {
         }
     }
 
+    @SupportedInputFormats(InputFormat.SIGNATURE, InputFormat.JAVA)
     @Test
     fun `annotation with constant literal value in int array attribute`() {
         runCodebaseTest(
@@ -1122,7 +1133,7 @@ class CommonAnnotationItemTest : BaseModelTest() {
         }
     }
 
-    @RequiresCapabilities(Capability.JAVA)
+    @SupportedInputFormats(InputFormat.JAVA)
     @Test
     fun `annotation with compound expression values`() {
         runCodebaseTest(
@@ -1210,7 +1221,7 @@ class CommonAnnotationItemTest : BaseModelTest() {
         }
     }
 
-    @RequiresCapabilities(Capability.KOTLIN)
+    @SupportedInputFormats(InputFormat.KOTLIN)
     @Test
     fun `annotation on @get and @setparam annotations - byte`() {
         checkGetVsSetParamAnnotation(
@@ -1220,7 +1231,7 @@ class CommonAnnotationItemTest : BaseModelTest() {
         )
     }
 
-    @RequiresCapabilities(Capability.KOTLIN)
+    @SupportedInputFormats(InputFormat.KOTLIN)
     @Test
     fun `annotation on @get and @setparam annotations - short`() {
         checkGetVsSetParamAnnotation(
@@ -1230,7 +1241,7 @@ class CommonAnnotationItemTest : BaseModelTest() {
         )
     }
 
-    @RequiresCapabilities(Capability.KOTLIN)
+    @SupportedInputFormats(InputFormat.KOTLIN)
     @Test
     fun `annotation on @get and @setparam annotations - long`() {
         checkGetVsSetParamAnnotation(
@@ -1240,6 +1251,7 @@ class CommonAnnotationItemTest : BaseModelTest() {
         )
     }
 
+    @SupportedInputFormats(InputFormat.SIGNATURE, InputFormat.JAVA)
     @Test
     fun `annotation with negative number values`() {
         runCodebaseTest(
@@ -1310,25 +1322,10 @@ class CommonAnnotationItemTest : BaseModelTest() {
     }
 
     // Does not work with signature files as they do not support casts.
-    @RequiresCapabilities(Capability.JAVA)
+    @SupportedInputFormats(InputFormat.JAVA)
     @Test
     fun `annotation with type cast values`() {
         runCodebaseTest(
-            signature(
-                """
-                    // Signature format: 2.0
-                    package test.pkg {
-                      @test.pkg.Test.Anno((int)5.6)
-                      public class Test {
-                        ctor public Test();
-                      }
-
-                      public @interface Test.Anno {
-                          method public int value();
-                      }
-                    }
-                """
-            ),
             java(
                 """
                     package test.pkg;
@@ -1356,6 +1353,7 @@ class CommonAnnotationItemTest : BaseModelTest() {
         }
     }
 
+    @SupportedInputFormats(InputFormat.SIGNATURE, InputFormat.JAVA)
     @Test
     fun `annotation with infinity values`() {
         runCodebaseTest(
@@ -1402,7 +1400,7 @@ class CommonAnnotationItemTest : BaseModelTest() {
         }
     }
 
-    @RequiresCapabilities(Capability.KOTLIN)
+    @SupportedInputFormats(InputFormat.KOTLIN)
     @Test
     fun `annotation on @file`() {
         runCodebaseTest(
@@ -1439,6 +1437,7 @@ class CommonAnnotationItemTest : BaseModelTest() {
         }
     }
 
+    @SupportedInputFormats(InputFormat.SIGNATURE, InputFormat.JAVA)
     @Test
     fun `annotation resolve`() {
         runCodebaseTest(
@@ -1545,6 +1544,7 @@ class CommonAnnotationItemTest : BaseModelTest() {
         }
     }
 
+    @SupportedInputFormats(InputFormat.JAVA)
     @Test
     fun `annotation targets - on source path`() {
         runCodebaseTest(
@@ -1578,7 +1578,7 @@ class CommonAnnotationItemTest : BaseModelTest() {
         }
     }
 
-    @RequiresCapabilities(Capability.KOTLIN)
+    @SupportedInputFormats(InputFormat.KOTLIN)
     @Test
     fun `annotation on internal`() {
         // Create a filter that will treat RestrictTo(Scope.LIBRARY) as a show annotation.
@@ -1638,6 +1638,7 @@ class CommonAnnotationItemTest : BaseModelTest() {
         }
     }
 
+    @SupportedInputFormats(InputFormat.JAVA)
     @Test
     fun `annotation repeated inside container`() {
         runCodebaseTest(
@@ -1866,6 +1867,7 @@ class CommonAnnotationItemTest : BaseModelTest() {
         assertEquals(expectedStatus.trimIndent(), result.trim())
     }
 
+    @SupportedInputFormats(InputFormat.JAVA)
     @Test
     fun `annotations of various uses on method`() {
         runCodebaseTest(
@@ -1957,6 +1959,7 @@ class CommonAnnotationItemTest : BaseModelTest() {
         }
     }
 
+    @SupportedInputFormats(InputFormat.JAVA)
     @Test
     fun `annotations of various uses and nullability on method`() {
         runCodebaseTest(
@@ -2033,6 +2036,7 @@ class CommonAnnotationItemTest : BaseModelTest() {
     /**
      * TODO(b/479907812): This should behave just like [`annotations of various uses on method`].
      */
+    @SupportedInputFormats(InputFormat.JAVA)
     @Test
     fun `annotations of various uses after generic method type arguments list`() {
         runCodebaseTest(
@@ -2128,6 +2132,7 @@ class CommonAnnotationItemTest : BaseModelTest() {
      * TODO(b/479907812): This should behave just like
      *   [`annotations of various uses and nullability on method`].
      */
+    @SupportedInputFormats(InputFormat.JAVA)
     @Test
     fun `annotations of various uses and nullability after generic method type arguments list`() {
         runCodebaseTest(

@@ -48,6 +48,7 @@ import com.android.tools.metalava.model.TypeNullability
 import com.android.tools.metalava.model.TypeStringConfiguration
 import com.android.tools.metalava.model.VariableTypeItem
 import com.android.tools.metalava.model.findAnnotation
+import com.android.tools.metalava.model.multiplatform.MultiplatformCodebase
 import com.android.tools.metalava.model.value.Value
 import com.android.tools.metalava.model.visitors.ApiPredicate
 import com.android.tools.metalava.model.visitors.ApiType
@@ -1574,6 +1575,37 @@ class CompatibilityCheck(
         handleRemoved(Issues.REMOVED_PROPERTY, old)
     }
 
+    override fun removedCodebase(old: Codebase) {
+        reportSourceSetIssue(
+            old,
+            Issues.REMOVED_SOURCE_SET,
+            "${old.description} has been removed",
+        )
+    }
+
+    override fun addedCodebase(new: Codebase) {
+        reportSourceSetIssue(
+            new,
+            Issues.ADDED_SOURCE_SET,
+            "${new.description} has been added",
+        )
+    }
+
+    /** Reports an [issue] on the [sourceSet]. */
+    private fun reportSourceSetIssue(sourceSet: Codebase, issue: Issue, message: String) {
+        if (
+            reporter.report(
+                issue,
+                sourceSet.location,
+                message,
+            )
+        ) {
+            if (issueConfiguration.getSeverity(issue) == Severity.ERROR) {
+                foundProblems = true
+            }
+        }
+    }
+
     /**
      * There are cases where compatibility issues need to be raised even for items marked as
      * experimental. This happens when experimental items are modified, added, or removed and then
@@ -1700,9 +1732,13 @@ class CompatibilityCheck(
             return
         }
 
-        val targetLanguages =
-            (item as? SelectableItem)?.targetLanguages ?: (item.parent())?.targetLanguages
-        val existsInBytecode = targetLanguages?.contains(TargetLanguage.BYTECODE) != false
+        val targetLanguages = item.targetLanguages
+        val oldTargetLanguages = oldItem?.targetLanguages
+        // Check the old item first if it exists, because if an item switched from existing in
+        // bytecode to not existing in bytecode, any changes are binary breaking.
+        val existsInBytecode =
+            (oldTargetLanguages?.contains(TargetLanguage.BYTECODE))
+                ?: (TargetLanguage.BYTECODE in targetLanguages)
         // Add detail about the kind of compatibility issue this is, and skip the issue if it does
         // not apply to the given target languages.
         val newMessage =
@@ -1725,6 +1761,10 @@ class CompatibilityCheck(
                 }
                 Issues.Category.SOURCE_COMPATIBILITY_ONLY -> {
                     // The item can't be used from source, don't report source compatibility issues.
+                    // This is not based on the oldItem because if the old item could be used from
+                    // source but the new one cannot, the change in target languages is the primary
+                    // issue, any others don't make sense to report when the new item can't be used
+                    // from source anyway.
                     if (targetLanguages == TargetLanguageSet.BYTECODE_ONLY) return
                     "Source breaking change: $message"
                 }
@@ -1753,12 +1793,7 @@ class CompatibilityCheck(
             apiPredicateConfig: ApiPredicate.Config,
             showUnannotated: Boolean,
         ) {
-            val filter =
-                apiType
-                    .getReferenceFilter(apiPredicateConfig)
-                    .or(apiType.getEmitFilter(apiPredicateConfig))
-                    .or(ApiType.PUBLIC_API.getReferenceFilter(apiPredicateConfig))
-                    .or(ApiType.PUBLIC_API.getEmitFilter(apiPredicateConfig))
+            val filter = getFilter(apiType, apiPredicateConfig)
 
             val checker =
                 CompatibilityCheck(
@@ -1779,7 +1814,7 @@ class CompatibilityCheck(
                 }
             val newFullCodebase = MergedCodebase(listOf(newCodebase))
 
-            CodebaseComparator().compare(checker, oldFullCodebase, newFullCodebase, filter)
+            CodebaseComparator.compare(checker, oldFullCodebase, newFullCodebase, filter)
 
             val message =
                 "Found compatibility problems checking " +
@@ -1789,5 +1824,45 @@ class CompatibilityCheck(
                 cliError(message)
             }
         }
+
+        /** Performs compatibility checks comparing the [newCodebase] against the [oldCodebase]. */
+        fun checkMultiplatformCompatibility(
+            newCodebase: MultiplatformCodebase,
+            oldCodebase: MultiplatformCodebase,
+            apiType: ApiType,
+            reporter: Reporter,
+            issueConfiguration: IssueConfiguration,
+            apiCompatAnnotations: Set<String>,
+            apiPredicateConfig: ApiPredicate.Config,
+        ) {
+            val filter = getFilter(apiType, apiPredicateConfig)
+            val checker =
+                CompatibilityCheck(
+                    filter,
+                    reporter,
+                    issueConfiguration,
+                    apiCompatAnnotations,
+                    apiName = null,
+                )
+
+            CodebaseComparator.compareMultiplatform(checker, oldCodebase, newCodebase, filter)
+
+            if (checker.foundProblems) {
+                cliError("Found problems checking multiplatform codebase compatibility")
+            }
+        }
+
+        /**
+         * Returns a filter which includes the [ApiType.getReferenceFilter] and
+         * [ApiType.getEmitFilter] for both the [apiType] and [ApiType.PUBLIC_API] based on the
+         * [apiPredicateConfig]. This is used to filter which items are included in compatibility
+         * checks.
+         */
+        private fun getFilter(apiType: ApiType, apiPredicateConfig: ApiPredicate.Config) =
+            apiType
+                .getReferenceFilter(apiPredicateConfig)
+                .or(apiType.getEmitFilter(apiPredicateConfig))
+                .or(ApiType.PUBLIC_API.getReferenceFilter(apiPredicateConfig))
+                .or(ApiType.PUBLIC_API.getEmitFilter(apiPredicateConfig))
     }
 }
