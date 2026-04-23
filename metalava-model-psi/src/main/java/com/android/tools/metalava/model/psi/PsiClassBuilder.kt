@@ -28,8 +28,10 @@ import com.android.tools.metalava.model.ClassTypeItem
 import com.android.tools.metalava.model.ConstructorItem
 import com.android.tools.metalava.model.ExceptionTypeItem
 import com.android.tools.metalava.model.FieldItem
+import com.android.tools.metalava.model.ItemKind
 import com.android.tools.metalava.model.JVM_NAME
 import com.android.tools.metalava.model.MethodItem
+import com.android.tools.metalava.model.ModifierContext
 import com.android.tools.metalava.model.MutableModifierList
 import com.android.tools.metalava.model.ParameterItem
 import com.android.tools.metalava.model.PropertyItem
@@ -114,13 +116,10 @@ internal class PsiClassBuilder(
      *   belong, if any.
      * @param enclosingClassTypeItemFactory the [PsiTypeItemFactory] that is used to create
      *   [TypeItem]s and tracks the in scope type parameters.
-     * @param modifiers the [MutableModifierList] for [psiClass]. May be created outside to filter
-     *   classes that do not need creating. Passed in to avoid the work to recreate them.
      */
     internal fun createClass(
         containingClassItem: ClassItem?,
         enclosingClassTypeItemFactory: PsiTypeItemFactory,
-        modifiers: MutableModifierList = createModifiers(this@PsiClassBuilder.psiClass),
     ): SkeletonClassItem {
         val packageName = psiClass.packageName
 
@@ -148,6 +147,13 @@ internal class PsiClassBuilder(
         val qualifiedName = psiClass.classQualifiedName
         val classKind = getClassKind(psiClass)
         val isKotlin = psiClass.isKotlin()
+
+        val modifiers =
+            createModifiers(
+                ModifierContext.forClassKind(classKind),
+                psiClass,
+            )
+
         if (classKind == ClassKind.ANNOTATION_TYPE && !hasExplicitRetention(modifiers, isKotlin)) {
             modifiers.addDefaultRetentionPolicyAnnotation(codebase, isKotlin)
         }
@@ -161,6 +167,12 @@ internal class PsiClassBuilder(
             )
         val (superClassType, interfaceTypes) =
             computeSuperTypes(psiClass, classKind, classTypeItemFactory)
+
+        // The sorted permits list.
+        val permitTypes =
+            psiClass.permitsListTypes
+                .map { classTypeItemFactory.getHierarchicalClassType(PsiTypeInfo(it, psiClass)) }
+                .sortedWith(TypeItem.totalComparator)
 
         // Get the SourceFile, using the one from the containing class if this is nested.
         val sourceFile =
@@ -186,6 +198,7 @@ internal class PsiClassBuilder(
                 origin = origin,
                 superClassType = superClassType,
                 interfaceTypes = interfaceTypes,
+                permitTypes = permitTypes,
                 isFileFacade = psiClass.isFileFacade(),
                 optionalAliasedType = null,
                 isMultiFileClass = psiClass.isMultiFileClass(),
@@ -244,7 +257,11 @@ internal class PsiClassBuilder(
         classTypeItemFactory: PsiTypeItemFactory
     ) =
         components.mapIndexed { index, component ->
-            val modifiers = createModifiers(component)
+            val modifiers =
+                createModifiers(
+                    ModifierContext.forItemKind(ItemKind.RECORD_COMPONENT),
+                    component,
+                )
             modifiers.setVisibilityLevel(VisibilityLevel.PUBLIC)
             modifiers.setFinal(false)
 
@@ -261,8 +278,10 @@ internal class PsiClassBuilder(
         }
 
     /** Create [MutableModifierList] for [psiModifierListOwner] in [psiCodebase]. */
-    private fun createModifiers(psiModifierListOwner: PsiModifierListOwner) =
-        PsiModifierItem.create(psiCodebase, psiModifierListOwner)
+    private fun createModifiers(
+        modifierContext: ModifierContext,
+        psiModifierListOwner: PsiModifierListOwner,
+    ) = PsiModifierItem.create(modifierContext, psiCodebase, psiModifierListOwner)
 
     /**
      * Get the [PsiSourceFile] for [psiClass].
@@ -514,7 +533,11 @@ internal class PsiClassBuilder(
         enclosingClassTypeItemFactory: PsiTypeItemFactory,
     ): FieldItem? {
         val name = psiField.name
-        val modifiers = createModifiers(psiField)
+        val modifiers =
+            createModifiers(
+                ModifierContext.forItemKind(ItemKind.FIELD),
+                psiField,
+            )
 
         // Ignore private member fields in records.
         if (
@@ -625,7 +648,11 @@ internal class PsiClassBuilder(
             } else {
                 psiMethod.name
             }
-        val modifiers = createModifiers(psiMethod)
+        val modifiers =
+            createModifiers(
+                ModifierContext.forItemKind(ItemKind.METHOD),
+                psiMethod,
+            )
 
         if (containingClass.classKind == ClassKind.INTERFACE) {
             // All interface methods are implicitly public (except in Java 1.9, where they can
@@ -706,7 +733,11 @@ internal class PsiClassBuilder(
     ): ConstructorItem {
         assert(psiMethod.isConstructor)
         val name = psiMethod.name
-        val modifiers = createModifiers(psiMethod)
+        val modifiers =
+            createModifiers(
+                ModifierContext.forItemKind(ItemKind.CONSTRUCTOR),
+                psiMethod,
+            )
 
         // After KT-13495, "all constructors of `sealed` classes now have `protected` visibility by
         // default," and (S|U)LC follows that (hence the same in UAST). However, that change was
@@ -850,7 +881,11 @@ internal class PsiClassBuilder(
 
     /** Create [MutableModifierList] from [psiParameter] for a [ParameterItem]. */
     private fun createParameterModifiers(psiParameter: PsiParameter): MutableModifierList {
-        val modifiers = createModifiers(psiParameter)
+        val modifiers =
+            createModifiers(
+                ModifierContext.forItemKind(ItemKind.PARAMETER),
+                psiParameter,
+            )
         // Method parameters don't have a visibility level; they are visible to anyone that can
         // call their method. However, Kotlin constructors sometimes appear to specify the
         // visibility of a constructor parameter by putting visibility inside the constructor
@@ -964,7 +999,11 @@ internal class PsiClassBuilder(
         psiTypeParameter: PsiTypeParameter
     ): SkeletonTypeParameterItem {
         val simpleName = psiTypeParameter.name!!
-        val modifiers = createModifiers(psiTypeParameter)
+        val modifiers =
+            createModifiers(
+                ModifierContext.forItemKind(ItemKind.TYPE_PARAMETER),
+                psiTypeParameter,
+            )
 
         return itemFactory.createTypeParameterItem(
             modifiers = modifiers,

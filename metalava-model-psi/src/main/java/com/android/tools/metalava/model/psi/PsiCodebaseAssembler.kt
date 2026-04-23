@@ -21,18 +21,17 @@ import com.android.tools.lint.annotations.Extractor
 import com.android.tools.metalava.model.AnnotationItem
 import com.android.tools.metalava.model.ApiVariantSelectors
 import com.android.tools.metalava.model.ArrayTypeItem
-import com.android.tools.metalava.model.BaseModifierList
 import com.android.tools.metalava.model.ClassItem
 import com.android.tools.metalava.model.ClassOrigin
+import com.android.tools.metalava.model.ItemKind
 import com.android.tools.metalava.model.JAVA_PACKAGE_INFO
 import com.android.tools.metalava.model.MethodItem
-import com.android.tools.metalava.model.MutableModifierList
+import com.android.tools.metalava.model.ModifierContext
 import com.android.tools.metalava.model.PackageFilter
 import com.android.tools.metalava.model.SkeletonClassItem
 import com.android.tools.metalava.model.SourceLanguage
 import com.android.tools.metalava.model.TypeItem
 import com.android.tools.metalava.model.TypeParameterScope
-import com.android.tools.metalava.model.VisibilityLevel
 import com.android.tools.metalava.model.item.DefaultCodebase
 import com.android.tools.metalava.model.item.DefaultItemFactory
 import com.android.tools.metalava.model.mapIfNotSameNotNull
@@ -40,6 +39,7 @@ import com.android.tools.metalava.model.psi.kotlin.KaCodebaseAssembler
 import com.android.tools.metalava.model.source.SourceCodebaseAssembler
 import com.android.tools.metalava.model.source.SourcePackageInfo
 import com.android.tools.metalava.model.source.SourceSet
+import com.android.tools.metalava.model.source.hasApiVisibilityOrShowAnnotation
 import com.android.tools.metalava.reporter.Issues
 import com.intellij.openapi.project.Project
 import com.intellij.psi.JavaPsiFacade
@@ -56,8 +56,6 @@ import com.intellij.psi.PsiPackage
 import com.intellij.psi.PsiTypeParameter
 import com.intellij.psi.javadoc.PsiDocComment
 import com.intellij.psi.search.GlobalSearchScope
-import kotlin.collections.forEach
-import kotlin.collections.set
 import org.jetbrains.kotlin.asJava.classes.KtLightClassForFacade
 import org.jetbrains.kotlin.name.FqName
 import org.jetbrains.kotlin.psi.KtFile
@@ -97,21 +95,6 @@ internal class PsiCodebaseAssembler(
     /** Provides an interface for using the Kotlin analysis API. */
     private var kaCodebaseAssembler: KaCodebaseAssembler? = null
 
-    /**
-     * Map from qualified class name to the heavyweight [PsiClass] implementations corresponding to
-     * a source class.
-     *
-     * Psi can represent classes with a number of different implementations of [PsiClass] that have
-     * different capabilities and provide different, and inconsistent, information. This keeps track
-     * of the heavyweight [PsiClass] implementations for source classes which do not contribute
-     * directly to an API surface (and so do not have a [ClassItem] created in the initialization of
-     * the [PsiBasedCodebase]) but which may contribute indirectly, e.g. through inherited methods.
-     * If a [ClassItem] needs to be created during processing, e.g. because it is a super type, then
-     * the [PsiClass] corresponding to it will be removed from this map (if it exists) and used. If
-     * it does not exist then it will be looked up using [JavaPsiFacade].
-     */
-    private val deferredHeavyweightPsiClasses = mutableMapOf<String, PsiClass>()
-
     /** If [PsiSourceParser.mergeFromJar] is used, this is the environment used to load the jar. */
     var mergedJarEnvironment: UastEnvironment? = null
 
@@ -136,7 +119,13 @@ internal class PsiCodebaseAssembler(
         }
 
         val psiPackage = findPsiPackage(packageName) ?: return null
-        val annotations = PsiModifierItem.create(psiCodebase, psiPackage).annotations()
+        val annotations =
+            PsiModifierItem.create(
+                    ModifierContext.forItemKind(ItemKind.PACKAGE),
+                    psiCodebase,
+                    psiPackage,
+                )
+                .annotations()
 
         // Try and find a package-info.java file for the package in the project files.
         val psiJavaFile =
@@ -166,47 +155,10 @@ internal class PsiCodebaseAssembler(
     override fun createClassFromUnderlyingModel(qualifiedName: String) =
         findOrCreateClass(qualifiedName)
 
-    /** Check if the [BaseModifierList] is accsssible. */
-    private val BaseModifierList.hasApiVisibilityOrShowAnnotation
-        get() =
-            when (getVisibilityLevel()) {
-                VisibilityLevel.PUBLIC,
-                VisibilityLevel.PROTECTED -> true
-                VisibilityLevel.INTERNAL -> annotations().any { it.showability.show() }
-                else -> false
-            }
-
-    /**
-     * Create a possible API class, i.e. a class that has a possibility of being part of an API
-     * surface.
-     *
-     * This will ignore any class that is inaccessible as it cannot be part of the API. A
-     * [ClassItem] may be created for it later if needed, e.g. if it is a super class of an
-     * accessible class.
-     */
-    private fun createPossibleApiClass(psiClass: PsiClass): ClassItem? {
-        if (psiClass.containingClass != null) error("$psiClass is not a top level class")
-
-        // Ignore inaccessible classes.
-        val modifiers = PsiModifierItem.create(psiCodebase, psiClass)
-        if (!modifiers.hasApiVisibilityOrShowAnnotation) {
-            deferredHeavyweightPsiClasses[psiClass.qualifiedName!!] = psiClass
-            return null
-        }
-
-        return createTopLevelClassAndContents(
-            psiClass,
-            // Sources always come from the command line.
-            ClassOrigin.COMMAND_LINE,
-            modifiers
-        )
-    }
-
     /** Create a top level class, their inner classes and all the other members. */
     private fun createTopLevelClassAndContents(
         psiClass: PsiClass,
         origin: ClassOrigin,
-        modifiers: MutableModifierList = PsiModifierItem.create(psiCodebase, psiClass),
     ): SkeletonClassItem {
         if (psiClass.containingClass != null) error("$psiClass is not a top level class")
         return createClass(
@@ -214,7 +166,6 @@ internal class PsiCodebaseAssembler(
             null,
             globalTypeItemFactory,
             origin,
-            modifiers = modifiers,
         )
     }
 
@@ -223,7 +174,6 @@ internal class PsiCodebaseAssembler(
         containingClassItem: ClassItem?,
         enclosingClassTypeItemFactory: PsiTypeItemFactory,
         origin: ClassOrigin,
-        modifiers: MutableModifierList = PsiModifierItem.create(psiCodebase, psiClass),
     ): SkeletonClassItem {
         val builder =
             PsiClassBuilder(
@@ -234,7 +184,6 @@ internal class PsiCodebaseAssembler(
         return builder.createClass(
             containingClassItem,
             enclosingClassTypeItemFactory,
-            modifiers,
         )
     }
 
@@ -244,19 +193,10 @@ internal class PsiCodebaseAssembler(
             return it
         }
 
-        return findPsiClass(qualifiedName)?.let {
-            // Remove it, if it was a heavyweight PsiClass.
-            deferredHeavyweightPsiClasses.remove(qualifiedName)
-            findOrCreateClass(it)
-        }
+        return findPsiClass(qualifiedName)?.let { findOrCreateClass(it) }
     }
 
     internal fun findPsiClass(qualifiedName: String): PsiClass? {
-        // Return a heavyweight PsiClass, if available.
-        deferredHeavyweightPsiClasses[qualifiedName]?.let {
-            return it
-        }
-
         // The following cannot find a class whose name does not correspond to the file name, e.g.
         // in Java a class that is a second top level class.
         val finder = JavaPsiFacade.getInstance(project)
@@ -423,12 +363,8 @@ internal class PsiCodebaseAssembler(
             initializeClassFromSources(psiClass, multiFileClasses, apiPackages)
         }
 
-        // Determining sealed class exhaustivity is done here because it requires looking at
-        // classes that are private and won't be turned into ClassItems, and these classes are
-        // only all available here during codebase assembly. Doing this at a later stage (for
-        // example in ApiAnalyzer) wouldn't be possible because non-visible classes are no longer
-        // accessible from there.
-        determineIfInaccessibleClassesMakeSuperClassesNonExhaustive(psiClasses)
+        // Determine sealed class exhaustivity.
+        determineIfInaccessibleClassesMakeSuperClassesNonExhaustive()
 
         // Copy type use only nullness annotations to items.
         copyTypeUseOnlyNullnessAnnotationsToItems()
@@ -442,61 +378,59 @@ internal class PsiCodebaseAssembler(
         kaCodebaseAssembler?.assemble()
     }
 
-    // Instances of sealed classes can be matched using `when` statements. If all the subclasses
-    // of a sealed class are available to API consumers, then new subclasses can't be added
-    // to the sealed class because doing so would be a breaking change (clients' `when`
-    // statements would no longer be exhaustive). In this case, we label the sealed class as
-    // exhaustive. If there is an inaccessible class that extends a sealed class, however, then
-    // the sealed class is not exhaustive. For more details, see b/447143803
-    private fun determineIfInaccessibleClassesMakeSuperClassesNonExhaustive(
-        psiClasses: List<PsiClass>
-    ) {
-        psiClasses.forEach { psiClass -> sealedClassExhaustivityHelper(psiClass, false) }
+    /**
+     * Determine if sealed classes make super classes non-exhaustive.
+     *
+     * Instances of sealed classes can be matched using `when` statements. If all the subclasses of
+     * a sealed class are available to API consumers, then new subclasses can't be added to the
+     * sealed class because doing so would be a breaking change (clients' `when` statements would no
+     * longer be exhaustive). In this case, we label the sealed class as exhaustive. If there is an
+     * inaccessible class that extends a sealed class, however, then the sealed class is not
+     * exhaustive. For more details, see b/447143803
+     */
+    private fun determineIfInaccessibleClassesMakeSuperClassesNonExhaustive() {
+        val allClasses = codebase.getTopLevelClassesFromSource()
+        allClasses.forEach { classItem -> sealedClassExhaustivityHelper(classItem, false) }
     }
 
     /**
-     * Recursively traverses the inner classes of [psiClass] to determine if any sealed super
+     * Recursively traverses the inner classes of [classItem] to determine if any sealed super
      * classes should be marked as non-exhaustive.
      *
      * A sealed class is considered non-exhaustive if it has at least one inaccessible subclass.
      *
-     * @param psiClass The current [PsiClass] being checked.
-     * @param parentWasNotVisible True if any containing class of [psiClass] was not visible.
+     * @param classItem The current [ClassItem] being checked.
+     * @param parentWasNotVisible True if any containing class of [classItem] was not visible.
      */
     private fun sealedClassExhaustivityHelper(
-        psiClass: PsiClass,
+        classItem: ClassItem,
         parentWasNotVisible: Boolean,
     ) {
-        val qualifiedName = psiClass.qualifiedName
-        if (qualifiedName != null) {
+        // If a ClassItem already exists for this psiClass, use its modifiers. Otherwise, create
+        // new ones.
+        val modifiers = classItem.modifiers
+        val curClassNotVisible =
+            modifiers.annotations().any { it.showability.hide() } ||
+                !modifiers.hasApiVisibilityOrShowAnnotation
 
-            // If a ClassItem already exists for this psiClass, use its modifiers. Otherwise, create
-            // new ones.
-            val modifiers =
-                psiCodebase.findClass(psiClass)?.modifiers
-                    ?: PsiModifierItem.create(psiCodebase, psiClass)
-            val curClassNotVisible =
-                modifiers.annotations().any { it.showability.hide() } ||
-                    !modifiers.hasApiVisibilityOrShowAnnotation
-
-            if (curClassNotVisible || parentWasNotVisible) {
-                val superClassName = psiClass.superClass?.qualifiedName
-                if (superClassName != null) {
-                    codebase.findClass(superClassName)?.mutateModifiers { setExhaustive(false) }
+        if (curClassNotVisible || parentWasNotVisible) {
+            val superClassName = classItem.superClassType()?.qualifiedName
+            if (superClassName != null) {
+                codebase.findClass(superClassName)?.mutateModifiers { setExhaustive(false) }
+            }
+            classItem
+                .interfaceTypes()
+                .map { it.qualifiedName }
+                .forEach { name ->
+                    codebase.findClass(name)?.mutateModifiers { setExhaustive(false) }
                 }
-                psiClass.interfaces
-                    .mapNotNull { it?.qualifiedName }
-                    .forEach { name ->
-                        codebase.findClass(name)?.mutateModifiers { setExhaustive(false) }
-                    }
-            }
+        }
 
-            psiClass.innerClasses.forEach { innerClass ->
-                sealedClassExhaustivityHelper(
-                    innerClass,
-                    parentWasNotVisible || curClassNotVisible,
-                )
-            }
+        classItem.nestedClasses().forEach { nestedClass ->
+            sealedClassExhaustivityHelper(
+                nestedClass,
+                parentWasNotVisible || curClassNotVisible,
+            )
         }
     }
 
@@ -659,7 +593,12 @@ internal class PsiCodebaseAssembler(
             if (!apiPackages.matches(packageName)) return
         }
 
-        val classItem = createPossibleApiClass(psiClass) ?: return
+        val classItem =
+            createTopLevelClassAndContents(
+                psiClass,
+                // Sources always come from the command line.
+                ClassOrigin.COMMAND_LINE,
+            )
         codebase.addTopLevelClassFromSource(classItem)
     }
 
