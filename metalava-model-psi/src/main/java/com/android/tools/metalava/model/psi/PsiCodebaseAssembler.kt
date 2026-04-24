@@ -16,6 +16,7 @@
 
 package com.android.tools.metalava.model.psi
 
+import androidx.tracing.Tracer
 import com.android.tools.lint.UastEnvironment
 import com.android.tools.lint.annotations.Extractor
 import com.android.tools.metalava.model.AnnotationItem
@@ -39,7 +40,6 @@ import com.android.tools.metalava.model.psi.kotlin.KaCodebaseAssembler
 import com.android.tools.metalava.model.source.SourceCodebaseAssembler
 import com.android.tools.metalava.model.source.SourcePackageInfo
 import com.android.tools.metalava.model.source.SourceSet
-import com.android.tools.metalava.model.source.hasApiVisibilityOrShowAnnotation
 import com.android.tools.metalava.reporter.Issues
 import com.intellij.openapi.project.Project
 import com.intellij.psi.JavaPsiFacade
@@ -140,7 +140,7 @@ internal class PsiCodebaseAssembler(
             )
         } else {
             val documentationFactory =
-                psiJavaFile.packageStatement?.let { it.createItemDocumentation(psiCodebase) }
+                psiJavaFile.packageStatement?.createItemDocumentation(psiCodebase)
             val sourceFile = PsiSourceFile(psiCodebase, psiJavaFile)
             SourcePackageInfo(
                 sourceFile = sourceFile,
@@ -325,15 +325,17 @@ internal class PsiCodebaseAssembler(
         sourceSet: SourceSet,
         apiPackages: PackageFilter?,
         includeKotlinInCodebase: Boolean,
+        tracer: Tracer,
     ) {
         // Get the list of `PsiFile`s from the `SourceSet`.
         val psiFiles = Extractor.createUnitsForFiles(uastEnvironment.ideaProject, sourceSet.sources)
 
         // Get the `PsiClass`es from the `PsiFile`s.
-        val psiClasses = getPsiClassesFromPsiFiles(psiFiles)
+        val psiClasses =
+            tracer.trace("getPsiClassesFromPsiFiles") { getPsiClassesFromPsiFiles(psiFiles) }
 
         // Create the initial set of packages that were found in the source files.
-        createInitialPackages(sourceSet)
+        tracer.trace("createInitialPackages") { createInitialPackages(sourceSet) }
 
         // Add type aliases.
         val kotlinFiles = psiFiles.filterIsInstance<KtFile>()
@@ -353,18 +355,17 @@ internal class PsiCodebaseAssembler(
                 } else {
                     null
                 }
-            createTypeAliases(allPackages)
+            tracer.trace("createTypeAliases") { createTypeAliases(allPackages) }
         }
 
         // Tracker for which source files of `@JvmMultifileClass`es have already been processed.
         val multiFileClasses = HashMap<FqName, Set<PsiFile>>()
         // Process the `PsiClass`es.
-        for (psiClass in psiClasses) {
-            initializeClassFromSources(psiClass, multiFileClasses, apiPackages)
+        tracer.trace("initializeClassFromSources") {
+            for (psiClass in psiClasses) {
+                initializeClassFromSources(psiClass, multiFileClasses, apiPackages)
+            }
         }
-
-        // Determine sealed class exhaustivity.
-        determineIfInaccessibleClassesMakeSuperClassesNonExhaustive()
 
         // Copy type use only nullness annotations to items.
         copyTypeUseOnlyNullnessAnnotationsToItems()
@@ -376,62 +377,6 @@ internal class PsiCodebaseAssembler(
 
         // Add kotlin-only APIs.
         kaCodebaseAssembler?.assemble()
-    }
-
-    /**
-     * Determine if sealed classes make super classes non-exhaustive.
-     *
-     * Instances of sealed classes can be matched using `when` statements. If all the subclasses of
-     * a sealed class are available to API consumers, then new subclasses can't be added to the
-     * sealed class because doing so would be a breaking change (clients' `when` statements would no
-     * longer be exhaustive). In this case, we label the sealed class as exhaustive. If there is an
-     * inaccessible class that extends a sealed class, however, then the sealed class is not
-     * exhaustive. For more details, see b/447143803
-     */
-    private fun determineIfInaccessibleClassesMakeSuperClassesNonExhaustive() {
-        val allClasses = codebase.getTopLevelClassesFromSource()
-        allClasses.forEach { classItem -> sealedClassExhaustivityHelper(classItem, false) }
-    }
-
-    /**
-     * Recursively traverses the inner classes of [classItem] to determine if any sealed super
-     * classes should be marked as non-exhaustive.
-     *
-     * A sealed class is considered non-exhaustive if it has at least one inaccessible subclass.
-     *
-     * @param classItem The current [ClassItem] being checked.
-     * @param parentWasNotVisible True if any containing class of [classItem] was not visible.
-     */
-    private fun sealedClassExhaustivityHelper(
-        classItem: ClassItem,
-        parentWasNotVisible: Boolean,
-    ) {
-        // If a ClassItem already exists for this psiClass, use its modifiers. Otherwise, create
-        // new ones.
-        val modifiers = classItem.modifiers
-        val curClassNotVisible =
-            modifiers.annotations().any { it.showability.hide() } ||
-                !modifiers.hasApiVisibilityOrShowAnnotation
-
-        if (curClassNotVisible || parentWasNotVisible) {
-            val superClassName = classItem.superClassType()?.qualifiedName
-            if (superClassName != null) {
-                codebase.findClass(superClassName)?.mutateModifiers { setExhaustive(false) }
-            }
-            classItem
-                .interfaceTypes()
-                .map { it.qualifiedName }
-                .forEach { name ->
-                    codebase.findClass(name)?.mutateModifiers { setExhaustive(false) }
-                }
-        }
-
-        classItem.nestedClasses().forEach { nestedClass ->
-            sealedClassExhaustivityHelper(
-                nestedClass,
-                parentWasNotVisible || curClassNotVisible,
-            )
-        }
     }
 
     /**
