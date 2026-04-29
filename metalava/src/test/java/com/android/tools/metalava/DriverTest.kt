@@ -82,10 +82,12 @@ import com.android.tools.metalava.model.text.prepareSignatureFileForTest
 import com.android.tools.metalava.reporter.ReporterEnvironment
 import com.android.tools.metalava.reporter.Severity
 import com.android.tools.metalava.reporter.ThrowingReporter
+import com.android.tools.metalava.testing.JavacCompilationError
 import com.android.tools.metalava.testing.JavacHelper
 import com.android.tools.metalava.testing.KnownJarFiles
 import com.android.tools.metalava.testing.KnownSourceFiles
 import com.android.tools.metalava.testing.TemporaryFolderOwner
+import com.android.tools.metalava.testing.createFiles
 import com.android.tools.metalava.testing.findKotlinStdlibPaths
 import com.android.tools.metalava.testing.getAndroidJar
 import com.android.utils.SdkUtils
@@ -407,11 +409,16 @@ abstract class DriverTest :
         /** Expected [Severity.ERROR] issues to be generated when analyzing these sources */
         errorSeverityExpectedIssues: String? = null,
 
+        /** A list of [CompilationCheck]s to perform with the generated stubs. */
+        compilationChecks: List<CompilationCheck>? = null,
+
         /**
          * If `true` then stubs will be generated and then compiled to make sure that they are valid
          * java.
+         *
+         * Defaults to `false` if [compilationChecks] is not specified or is empty.
          */
-        checkCompilation: Boolean = false,
+        checkCompilation: Boolean = compilationChecks?.isNotEmpty() == true,
 
         /** Annotations to merge in (in .xml format) */
         @Language("XML") mergeXmlAnnotations: String? = null,
@@ -1359,15 +1366,13 @@ abstract class DriverTest :
             stubsDir
                 ?: error("internal error: stubsDir must be non-null when checkCompilation=true")
 
-            val generated =
-                SourceSet.createFromSourcePath(ThrowingReporter.INSTANCE, listOf(stubsDir)).sources
-
-            // Compile the stubs, throwing an exception if it fails.
-            JavacHelper.compile(
-                outputDirectory = project,
-                sources = generated,
-                classPath = listOf(KnownJarFiles.stubAnnotationsJar),
-            )
+            val checks = compilationChecks ?: listOf(CompilationCheck(label = "default"))
+            for (check in checks) {
+                check.compileStubs(
+                    project,
+                    stubsDir,
+                )
+            }
         }
 
         // Validate multiplatform API files exist and have the expected contents.
@@ -1610,6 +1615,73 @@ abstract class DriverTest :
         /** Check to see whether this [String] contains an issue of error severity. */
         private fun String?.containsErrorIssue() =
             this != null && contains(containsErrorSeverityIssueRegex)
+    }
+
+    /**
+     * Encapsulates information needed to check the compilation of the stubs.
+     *
+     * @param label the label for this check, used when reporting failures.
+     * @param additionalFiles additional files to compile with the stubs.
+     * @param expectedFailure the expected failure output.
+     */
+    inner class CompilationCheck(
+        private val label: String,
+        private val additionalFiles: List<TestFile> = emptyList(),
+        private val expectedFailure: String = "",
+    ) {
+        /** Compile the stubs, verifying that it matches [expectedFailure]. */
+        internal fun compileStubs(
+            projectDir: File,
+            stubsDir: File,
+        ) {
+            // Get a folder in which the additionalFiles, if any, will be created. Delete it and its
+            // contents and then recreate it to ensure that it is empty so that multiple instances
+            // of CompilationCheck do not collide.
+            val additionalDir = getOrCreateFolder("additional-compilation-files")
+            additionalDir.deleteRecursively()
+            additionalDir.mkdirs()
+
+            // Create a source path for the stubsDir and the additionalDir if needed.
+            val sourcePath = buildList {
+                add(stubsDir)
+                if (additionalFiles.isNotEmpty()) {
+                    additionalFiles.createFiles(additionalDir)
+                    add(additionalDir)
+                }
+            }
+
+            // Get the sources to compile by scanning the sourcePath.
+            val generated =
+                SourceSet.createFromSourcePath(ThrowingReporter.INSTANCE, sourcePath).sources
+
+            // Compile the stubs, throwing an exception if it fails.
+            try {
+                JavacHelper.compile(
+                    outputDirectory = projectDir,
+                    sources = generated,
+                    classPath = listOf(KnownJarFiles.stubAnnotationsJar),
+                )
+
+                // If it was expected to fail but did not then fail.
+                if (expectedFailure != "") {
+                    fail("Expected failure: $expectedFailure")
+                }
+            } catch (e: JavacCompilationError) {
+                // Process the output to remove any test specific paths.
+                val output =
+                    replaceFileWithSymbol(
+                        e.output.trim(),
+                        mapOf(
+                            stubsDir to "STUBS",
+                            additionalDir to "ADDITIONAL",
+                        ),
+                    )
+                assertEquals("$label compilation failure", expectedFailure.trimIndent(), output)
+            } finally {
+                // Delete the additional directory.
+                additionalDir.deleteRecursively()
+            }
+        }
     }
 }
 
