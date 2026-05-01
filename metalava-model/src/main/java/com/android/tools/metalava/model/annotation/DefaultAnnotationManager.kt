@@ -80,7 +80,6 @@ class DefaultAnnotationManager(private val config: Config = Config()) : BaseAnno
     data class Config(
         val reporter: Reporter = ThrowingReporter.INSTANCE,
         val passThroughAnnotations: Set<String> = emptySet(),
-        val allShowAnnotations: AnnotationFilter = AnnotationFilter.emptyFilter(),
         val showAnnotations: AnnotationFilter = AnnotationFilter.emptyFilter(),
         val showSingleAnnotations: AnnotationFilter = AnnotationFilter.emptyFilter(),
         val showForStubPurposesAnnotations: AnnotationFilter = AnnotationFilter.emptyFilter(),
@@ -98,11 +97,35 @@ class DefaultAnnotationManager(private val config: Config = Config()) : BaseAnno
          * The set of available [ApiFlag]s.
          *
          * If this is `null` then no [ApiFlag]s have been provided, otherwise it contains an
-         * [ApiFlag] for every provided flag. Flags that are not provided will default to
-         * [ApiFlag.REVERT_FLAGGED_API].
+         * [ApiFlag] for every provided flag and will use a default for any others.
          */
         val apiFlags: ApiFlags? = null,
     )
+
+    /** The set of all annotation names used for selecting API surfaces. */
+    private val allApiSurfaceSelectionAnnotationNames = buildSet {
+        // The list of all filters.
+        val filters =
+            listOf(
+                config.showAnnotations,
+                config.showSingleAnnotations,
+                config.showForStubPurposesAnnotations,
+                config.hideAnnotations,
+            )
+
+        for (filter in filters) {
+            addAll(filter.getIncludedAnnotationNames())
+        }
+    }
+
+    /** The set of all annotation names that should be preserved during normalization. */
+    private val annotationNamesToPreserveDuringNormalization = buildSet {
+        // Add all the annotations specifically configured to be passed through.
+        addAll(config.passThroughAnnotations)
+
+        // Add all the annotations used for API surface selection.
+        addAll(allApiSurfaceSelectionAnnotationNames)
+    }
 
     /**
      * Map from annotation name to the [KeyFactory] to use to create a key.
@@ -132,25 +155,12 @@ class DefaultAnnotationManager(private val config: Config = Config()) : BaseAnno
             }
         }
 
-        // The list of all filters.
-        val filters =
-            listOf(
-                config.allShowAnnotations,
-                config.showSingleAnnotations,
-                config.showForStubPurposesAnnotations,
-                config.hideAnnotations,
-            )
-
         // Build a list of the names of annotations whose AnnotationInfo could be dependent on an
         // annotation attributes and not just its name.
         val annotationNames = buildList {
-            // Iterate over all the annotation names matched by all the filters currently used by
-            // [LazyAnnotationInfo] and associate them with a [KeyFactory] that will use the
-            // complete source representation of the annotation as the key. This is needed because
-            // filters can match on attribute values as well as the name.
-            for (filter in filters) {
-                addAll(filter.getIncludedAnnotationNames())
-            }
+            // Add all the annotation names matched by all the API surface selection filters as they
+            // can match on attribute values as well as the annotation name.
+            addAll(allApiSurfaceSelectionAnnotationNames)
 
             // ApiFlags have been provided so the flag name specified on an
             // `android.annotation.FlaggedApi` will affect the state of the associated
@@ -182,7 +192,7 @@ class DefaultAnnotationManager(private val config: Config = Config()) : BaseAnno
     }
 
     override fun normalizeInputName(qualifiedName: String): String? {
-        if (passThroughAnnotation(qualifiedName)) {
+        if (preserveAnnotationDuringNormalization(qualifiedName)) {
             return qualifiedName
         }
 
@@ -320,16 +330,16 @@ class DefaultAnnotationManager(private val config: Config = Config()) : BaseAnno
 
                     // AndroidX annotations are all included, as is the built-in stuff like
                     // @Retention
-                    qualifiedName.startsWith(ANDROIDX_ANNOTATION_PREFIX) -> return qualifiedName
-                    qualifiedName.startsWith(JAVA_LANG_PREFIX) -> return qualifiedName
+                    qualifiedName.startsWith(ANDROIDX_ANNOTATION_PREFIX) -> qualifiedName
+                    qualifiedName.startsWith(JAVA_LANG_PREFIX) -> qualifiedName
 
                     // Unknown Android platform annotations
                     qualifiedName.startsWith(ANDROID_ANNOTATION_PREFIX) -> {
-                        return qualifiedName
+                        qualifiedName
                     }
 
                     // Ravenwood annotations are meaningless to Metalava.
-                    qualifiedName.startsWith("android.ravenwood.") -> return null
+                    qualifiedName.startsWith("android.ravenwood.") -> null
 
                     // Keep any other unknown annotations.
                     else -> qualifiedName
@@ -339,7 +349,7 @@ class DefaultAnnotationManager(private val config: Config = Config()) : BaseAnno
     }
 
     override fun normalizeOutputName(qualifiedName: String, target: AnnotationTarget): String {
-        if (passThroughAnnotation(qualifiedName)) {
+        if (preserveAnnotationDuringNormalization(qualifiedName)) {
             return qualifiedName
         }
 
@@ -361,10 +371,12 @@ class DefaultAnnotationManager(private val config: Config = Config()) : BaseAnno
         return qualifiedName
     }
 
-    private fun passThroughAnnotation(qualifiedName: String) =
-        config.passThroughAnnotations.contains(qualifiedName) ||
-            config.allShowAnnotations.matchesAnnotationName(qualifiedName) ||
-            config.hideAnnotations.matchesAnnotationName(qualifiedName)
+    /**
+     * Returns `true` if [qualifiedName] should be preserved unchanged by [normalizeInputName] and
+     * [normalizeOutputName].
+     */
+    private fun preserveAnnotationDuringNormalization(qualifiedName: String) =
+        annotationNamesToPreserveDuringNormalization.contains(qualifiedName)
 
     /**
      * Targets for type def annotations, i.e. `@IntDef` and `@StringDef` annotated annotations.
