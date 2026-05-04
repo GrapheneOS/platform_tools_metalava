@@ -23,7 +23,7 @@ import com.android.tools.metalava.cli.common.splitMultiple
 import com.android.tools.metalava.config.ApiSurfaceConfig
 import com.android.tools.metalava.config.ApiSurfacesConfig
 import com.android.tools.metalava.model.TypedefMode
-import com.android.tools.metalava.model.annotation.AnnotationFilter
+import com.android.tools.metalava.model.api.ApiSurfaceSelector
 import com.android.tools.metalava.model.api.surface.ApiSurface
 import com.android.tools.metalava.model.api.surface.ApiSurfaces
 import com.github.ajalt.clikt.parameters.groups.OptionGroup
@@ -91,7 +91,9 @@ class ApiSelectionOptions(
                 // If the caller has not explicitly requested that unannotated classes and members
                 // should be shown in the output then only show them if no show annotations were
                 // provided.
-                allShowAnnotations.isEmpty()
+                showAnnotationValues.isEmpty() &&
+                    showSingleAnnotationValues.isEmpty() &&
+                    showForStubPurposesAnnotationValues.isEmpty()
             }
 
     private val showAnnotationValues by
@@ -143,51 +145,16 @@ class ApiSelectionOptions(
             )
             .multiple()
 
-    /**
-     * Whether to include APIs with annotations (intended for documentation purposes). This includes
-     * [showAnnotations], [showSingleAnnotations] and [showForStubPurposesAnnotations].
-     */
-    private val allShowAnnotations by
+    /** The [ApiSurfaceSelector] that will determine to which API surface an item belongs. */
+    internal val apiSurfaceSelector by
         lazy(LazyThreadSafetyMode.NONE) {
-            AnnotationFilter.create(
-                showAnnotationValues +
-                    showSingleAnnotationValues +
-                    showForStubPurposesAnnotationValues
+            ApiSurfaceSelector(
+                showAnnotationValues = showAnnotationValues,
+                showSingleAnnotationValues = showSingleAnnotationValues,
+                showForStubPurposesAnnotationValues = showForStubPurposesAnnotationValues,
+                hideAnnotationValues = hideAnnotationValues,
             )
         }
-
-    /**
-     * A filter that will match annotations which will cause an annotated item (and its enclosed
-     * items unless overridden by a closer annotation) to be included in the API surface.
-     *
-     * @see [allShowAnnotations]
-     */
-    internal val showAnnotations by
-        lazy(LazyThreadSafetyMode.NONE) { AnnotationFilter.create(showAnnotationValues) }
-
-    /**
-     * Like [showAnnotations], but does not work recursively.
-     *
-     * @see [allShowAnnotations]
-     */
-    internal val showSingleAnnotations by
-        lazy(LazyThreadSafetyMode.NONE) { AnnotationFilter.create(showSingleAnnotationValues) }
-
-    /**
-     * Annotations that defines APIs that are implicitly included in the API surface. These APIs
-     * will be included in certain kinds of output such as stubs, but others (e.g. API lint and the
-     * API signature file) ignore them.
-     *
-     * @see [allShowAnnotations]
-     */
-    internal val showForStubPurposesAnnotations by
-        lazy(LazyThreadSafetyMode.NONE) {
-            AnnotationFilter.create(showForStubPurposesAnnotationValues)
-        }
-
-    /** Annotations that mark items which should be treated as hidden. */
-    internal val hideAnnotations by
-        lazy(LazyThreadSafetyMode.NONE) { AnnotationFilter.create(hideAnnotationValues) }
 
     /** The set of annotation classes that should be removed from all outputs */
     internal val excludeAnnotations by

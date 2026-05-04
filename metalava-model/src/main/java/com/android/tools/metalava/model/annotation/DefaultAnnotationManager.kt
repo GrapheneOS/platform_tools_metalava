@@ -60,6 +60,7 @@ import com.android.tools.metalava.model.Showability
 import com.android.tools.metalava.model.Showability.Companion.REVERT_UNSTABLE_API
 import com.android.tools.metalava.model.TypedefMode
 import com.android.tools.metalava.model.annotation.DefaultAnnotationManager.Config
+import com.android.tools.metalava.model.api.ApiSurfaceSelector
 import com.android.tools.metalava.model.api.flags.ApiFlag
 import com.android.tools.metalava.model.api.flags.ApiFlags
 import com.android.tools.metalava.model.api.flags.optionalFlagName
@@ -80,10 +81,7 @@ class DefaultAnnotationManager(private val config: Config = Config()) : BaseAnno
     data class Config(
         val reporter: Reporter = ThrowingReporter.INSTANCE,
         val passThroughAnnotations: Set<String> = emptySet(),
-        val showAnnotations: AnnotationFilter = AnnotationFilter.emptyFilter(),
-        val showSingleAnnotations: AnnotationFilter = AnnotationFilter.emptyFilter(),
-        val showForStubPurposesAnnotations: AnnotationFilter = AnnotationFilter.emptyFilter(),
-        val hideAnnotations: AnnotationFilter = AnnotationFilter.emptyFilter(),
+        val apiSurfaceSelector: ApiSurfaceSelector = ApiSurfaceSelector(),
         val suppressCompatibilityMetaAnnotations: Set<String> = emptySet(),
         val excludeAnnotations: Set<String> = emptySet(),
         val typedefMode: TypedefMode = TypedefMode.NONE,
@@ -102,21 +100,7 @@ class DefaultAnnotationManager(private val config: Config = Config()) : BaseAnno
         val apiFlags: ApiFlags? = null,
     )
 
-    /** The set of all annotation names used for selecting API surfaces. */
-    private val allApiSurfaceSelectionAnnotationNames = buildSet {
-        // The list of all filters.
-        val filters =
-            listOf(
-                config.showAnnotations,
-                config.showSingleAnnotations,
-                config.showForStubPurposesAnnotations,
-                config.hideAnnotations,
-            )
-
-        for (filter in filters) {
-            addAll(filter.getIncludedAnnotationNames())
-        }
-    }
+    private val apiSurfaceSelector = config.apiSurfaceSelector
 
     /** The set of all annotation names that should be preserved during normalization. */
     private val annotationNamesToPreserveDuringNormalization = buildSet {
@@ -124,7 +108,7 @@ class DefaultAnnotationManager(private val config: Config = Config()) : BaseAnno
         addAll(config.passThroughAnnotations)
 
         // Add all the annotations used for API surface selection.
-        addAll(allApiSurfaceSelectionAnnotationNames)
+        addAll(apiSurfaceSelector.annotationNames)
     }
 
     /**
@@ -160,7 +144,7 @@ class DefaultAnnotationManager(private val config: Config = Config()) : BaseAnno
         val annotationNames = buildList {
             // Add all the annotation names matched by all the API surface selection filters as they
             // can match on attribute values as well as the annotation name.
-            addAll(allApiSurfaceSelectionAnnotationNames)
+            addAll(apiSurfaceSelector.annotationNames)
 
             // ApiFlags have been provided so the flag name specified on an
             // `android.annotation.FlaggedApi` will affect the state of the associated
@@ -562,13 +546,13 @@ class DefaultAnnotationManager(private val config: Config = Config()) : BaseAnno
         // previously released version `X'` will need to be written out to the stubs for the system
         // API, just as if it was annotated with an annotation from
         // `--show-for-stub-purposes-annotation`.
-        return config.showForStubPurposesAnnotations.isNotEmpty() || couldRevertItems()
+        return apiSurfaceSelector.hasAnyShowForStubPurposesAnnotations || couldRevertItems()
     }
 
     override fun hasHideAnnotations(modifiers: ModifierList): Boolean {
         // If there are no hide annotations and items cannot be reverted then this can never return
         // true. Reverted items can behave as if they are hidden it they are newly added.
-        if (config.hideAnnotations.isEmpty() && !couldRevertItems()) {
+        if (!apiSurfaceSelector.hasAnyHideAnnotations && !couldRevertItems()) {
             return false
         }
         return modifiers.hasAnnotation(AnnotationItem::isHideAnnotation)
@@ -706,25 +690,10 @@ private class LazyAnnotationInfo(
     /** Compute lazily to avoid doing any more work than strictly necessary. */
     override val showability by
         lazy(LazyThreadSafetyMode.NONE) {
-            // The showAnnotations filter includes all the annotation patterns that are matched by
-            // the first two filters plus 0 or more additional patterns. Excluding the patterns that
-            // are purposely duplicated in showAnnotations the filters should not overlap, i.e. an
-            // AnnotationItem should not be matched by multiple filters. However, the filters could
-            // use the same annotation class (with different attributes). e.g. showAnnotations could
-            // match `@SystemApi(client=MODULE_LIBRARIES)` and showForStubPurposesAnnotations could
-            // match `@SystemApi(client=PRIVILEGED_APPS)`.
-            //
-            // Compare from most likely to match to least likely to match.
-            when {
-                config.showAnnotations.matches(annotationItem) -> SHOW
-                config.showForStubPurposesAnnotations.matches(annotationItem) -> SHOW_FOR_STUBS
-                config.showSingleAnnotations.matches(annotationItem) -> SHOW_SINGLE
-                config.hideAnnotations.matches(annotationItem) -> HIDE
-                else -> {
-                    // Check flags before using default
-                    apiFlag?.showability ?: Showability.NO_EFFECT
-                }
-            }
+            config.apiSurfaceSelector.showability(annotationItem)
+                // Check flags before using default
+                ?: apiFlag?.showability
+                ?: Showability.NO_EFFECT
         }
 
     override val apiFlag by lazy(LazyThreadSafetyMode.NONE) { getFlagForAnnotation(annotationItem) }
@@ -737,49 +706,6 @@ private class LazyAnnotationInfo(
 
     override val annotationClass
         get() = annotationClassItem?.annotationClass
-
-    companion object {
-        /**
-         * The annotation will cause the annotated item (and any enclosed items unless overridden by
-         * a closer annotation) to be shown.
-         */
-        val SHOW =
-            Showability(
-                show = ShowOrHide.SHOW,
-                recursive = ShowOrHide.SHOW,
-                forStubsOnly = ShowOrHide.NO_EFFECT,
-            )
-
-        /**
-         * The annotation will cause the annotated item (and any enclosed items unless overridden by
-         * a closer annotation) to be shown in the stubs only.
-         */
-        val SHOW_FOR_STUBS =
-            Showability(
-                show = ShowOrHide.NO_EFFECT,
-                recursive = ShowOrHide.NO_EFFECT,
-                forStubsOnly = ShowOrHide.SHOW,
-            )
-
-        /** The annotation will cause the annotated item (but not enclosed items) to be shown. */
-        val SHOW_SINGLE =
-            Showability(
-                show = ShowOrHide.SHOW,
-                recursive = ShowOrHide.NO_EFFECT,
-                forStubsOnly = ShowOrHide.NO_EFFECT,
-            )
-
-        /**
-         * The annotation will cause the annotated item (and any enclosed items unless overridden by
-         * a closer annotation) to not be shown.
-         */
-        val HIDE =
-            Showability(
-                show = ShowOrHide.HIDE,
-                recursive = ShowOrHide.HIDE,
-                forStubsOnly = ShowOrHide.NO_EFFECT,
-            )
-    }
 
     /** Resolve the [AnnotationItem] to a [ClassItem] lazily. */
     private val annotationClassItem by lazy(LazyThreadSafetyMode.NONE, annotationItem::resolve)
