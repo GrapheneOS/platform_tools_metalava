@@ -22,6 +22,7 @@ import com.android.tools.metalava.cli.common.map
 import com.android.tools.metalava.cli.common.splitMultiple
 import com.android.tools.metalava.config.ApiSurfaceConfig
 import com.android.tools.metalava.config.ApiSurfacesConfig
+import com.android.tools.metalava.config.SelectionCriteriaEffect
 import com.android.tools.metalava.model.TypedefMode
 import com.android.tools.metalava.model.api.ApiSurfaceRules
 import com.android.tools.metalava.model.api.ApiSurfaceSelector
@@ -31,11 +32,12 @@ import com.android.tools.metalava.model.api.SurfaceSelectionRule.Effect
 import com.android.tools.metalava.model.api.surface.ApiSurface
 import com.android.tools.metalava.model.api.surface.ApiSurfaces
 import com.github.ajalt.clikt.parameters.groups.OptionGroup
-import com.github.ajalt.clikt.parameters.options.defaultLazy
+import com.github.ajalt.clikt.parameters.options.default
 import com.github.ajalt.clikt.parameters.options.multiple
 import com.github.ajalt.clikt.parameters.options.option
 import com.github.ajalt.clikt.parameters.options.switch
 import com.github.ajalt.clikt.parameters.options.unique
+import kotlin.collections.buildList
 
 const val ARG_API_SURFACE = "--api-surface"
 const val ARG_SHOW_UNANNOTATED = "--show-unannotated"
@@ -76,6 +78,38 @@ class ApiSelectionOptions(
             """
                 .trimIndent()
     ) {
+    /** The [ApiSurfaceConfig] extracted from configuration files. */
+    private val apiSurfacesConfig by lazy(LazyThreadSafetyMode.NONE) { apiSurfacesConfigProvider() }
+
+    /**
+     * Specifies whether it makes sense to check consistency of surface related information between
+     * command line options and configuration.
+     *
+     * If no command line options were specified then the consistency check is not performed. That
+     * is because in that case it is impossible to differentiate between an actual inconsistency and
+     * using the configuration on its own without corresponding command line options. If the
+     * inconsistent is significant then it will affect some of the output files, at which point it
+     * can be fixed.
+     */
+    private val checkSurfaceConsistency by
+        lazy(LazyThreadSafetyMode.NONE) {
+            checkSurfaceConsistencyProvider() && atLeastOneApiSelectionOptionWasSpecified()
+        }
+
+    /**
+     * Return true if at least one `--show*-annotation`, `--show-unanannotated` or
+     * `--hide-annotation` option was specified.
+     */
+    private fun atLeastOneApiSelectionOptionWasSpecified() =
+        optionalShowUnannotated == ShowUnannotated.SPECIFIED ||
+            hideAnnotationValues.isNotEmpty() ||
+            atLeastOneShowAnnotationOptionWasSpecified()
+
+    /** Return true if at least one `--show*-annotation` option was specified. */
+    private fun atLeastOneShowAnnotationOptionWasSpecified() =
+        showAnnotationValues.isNotEmpty() ||
+            showSingleAnnotationValues.isNotEmpty() ||
+            showForStubPurposesAnnotationValues.isNotEmpty()
 
     internal val apiSurface by
         option(
@@ -88,17 +122,39 @@ class ApiSelectionOptions(
                 """,
         )
 
-    private val showUnannotatedOption by
+    /** The values of [optionalShowUnannotated]. */
+    private enum class ShowUnannotated {
+        /** Indicates that [ARG_SHOW_UNANNOTATED] was not specified on the command line. */
+        UNSPECIFIED,
+
+        /** Indicates that [ARG_SHOW_UNANNOTATED] was specified on the command line. */
+        SPECIFIED,
+    }
+
+    private val optionalShowUnannotated by
         option(help = "Include un-annotated public APIs in the signature file as well.")
-            .switch(ARG_SHOW_UNANNOTATED to true)
-            .defaultLazy(defaultForHelp = "true if no --show*-annotation options specified") {
-                // If the caller has not explicitly requested that unannotated classes and members
-                // should be shown in the output then only show them if no show annotations were
-                // provided.
-                showAnnotationValues.isEmpty() &&
-                    showSingleAnnotationValues.isEmpty() &&
-                    showForStubPurposesAnnotationValues.isEmpty()
+            .switch(ARG_SHOW_UNANNOTATED to ShowUnannotated.SPECIFIED)
+            .default(
+                ShowUnannotated.UNSPECIFIED,
+                defaultForHelp = "true if no --show*-annotation options specified",
+            )
+
+    /**
+     * Convert [optionalShowUnannotated] into a [Boolean], defaulting to `true` if no show options
+     * were specified.
+     */
+    private val showUnannotatedOption by
+        lazy(LazyThreadSafetyMode.NONE) {
+            when (optionalShowUnannotated) {
+                ShowUnannotated.UNSPECIFIED -> {
+                    // If the caller has not explicitly requested that unannotated classes and
+                    // members should be shown in the output then only show them if no show
+                    // annotations were provided.
+                    !atLeastOneShowAnnotationOptionWasSpecified()
+                }
+                else -> true
             }
+        }
 
     val showUnannotated
         get() = apiSurfaceSelector.showUnannotated
@@ -152,10 +208,59 @@ class ApiSelectionOptions(
             )
             .multiple()
 
+    /**
+     * Select the [ApiSurfaceRules] to use between the [apiSurfaceRulesFromConfig] and
+     * [apiSurfaceRulesFromOptions].
+     */
+    private fun selectApiSurfaceRulesToUse(
+        apiSurfaceRulesFromConfig: ApiSurfaceRules?,
+        apiSurfaceRulesFromOptions: ApiSurfaceRules?,
+    ): ApiSurfaceRules {
+        // If no config was available then just use the one from the options.
+        if (apiSurfaceRulesFromConfig == null) {
+            return apiSurfaceRulesFromOptions
+                ?: ApiSurfaceRules(byName = mapOf("main" to listOf(unannotated)))
+        } else if (apiSurfaceRulesFromOptions == null) {
+            return apiSurfaceRulesFromConfig
+        }
+
+        // If the command line options are significant then check to make sure that the rules
+        // created from them are consistent with those created from configuration. Uses the string
+        // representation as that is simple and this is only temporary while migrating Android from
+        // a mixture config and command line options to config only.
+        // TODO(b/508331653): Remove once migration is complete.
+        if (checkSurfaceConsistency) {
+            val fromConfigState = apiSurfaceRulesFromConfig.toString()
+            val fromOptionsState = apiSurfaceRulesFromOptions.toString()
+            if (fromConfigState != fromOptionsState) {
+                error(
+                    """
+Configuration <selection-criteria> and command line options are inconsistent
+    apiSurfaceRulesFromConfig:
+${fromConfigState.prependIndent("        ")}
+    apiSurfaceRulesFromOptions:
+${fromOptionsState.prependIndent("        ")}
+                    """
+                        .trimIndent()
+                )
+            }
+        }
+
+        // The configuration provided rules take priority as they are better in many ways, i.e.
+        // more consistent to specify, simpler, less duplication.
+        return apiSurfaceRulesFromConfig
+    }
+
     /** The [ApiSurfaceSelector] that will determine to which API surface an item belongs. */
     internal val apiSurfaceSelector by
         lazy(LazyThreadSafetyMode.NONE) {
-            val apiSurfaceRules = createApiSurfaceRulesFromOptions()
+            val apiSurfaceRulesFromConfig = createApiSurfaceRulesFromConfig()
+            val apiSurfaceRulesFromOptions = createApiSurfaceRulesFromOptions()
+            val apiSurfaceRules =
+                selectApiSurfaceRulesToUse(
+                    apiSurfaceRulesFromConfig,
+                    apiSurfaceRulesFromOptions,
+                )
 
             ApiSurfaceSelector(apiSurfaceRules)
         }
@@ -185,8 +290,58 @@ class ApiSelectionOptions(
             recursive = recursive,
         )
 
+    /** Create [ApiSurfaceRules] from the [apiSurfacesConfig], if available. */
+    internal fun createApiSurfaceRulesFromConfig(): ApiSurfaceRules? {
+        // If there is no configuration then they cannot be created.
+        val surfacesConfig = apiSurfacesConfig ?: return null
+
+        // Build a map from surface name to the [SurfaceSelectionRule]s that apply to that surface.
+        val rulesBySurfaceName = buildMap {
+            // Iterate over the surfaces, adding information from the --show-* and --hide-annotation
+            // options.
+            for (surface in apiSurfaces.all) {
+                val name = surface.name
+                val surfaceConfig = surfacesConfig.byName[name] ?: continue
+                val selectionCriteria = surfaceConfig.selectionCriteria ?: continue
+
+                val surfaceRules = buildList {
+                    if (selectionCriteria.unannotated == SelectionCriteriaEffect.SHOW) {
+                        add(unannotated)
+                    }
+                    for (annotationRule in selectionCriteria.annotationRules) {
+                        val effect =
+                            when (annotationRule.effect) {
+                                SelectionCriteriaEffect.SHOW -> Effect.SHOW
+                                SelectionCriteriaEffect.HIDE -> Effect.HIDE
+                            }
+                        add(
+                            SurfaceSelectionRule.createAnnotationRule(
+                                annotationRule.pattern,
+                                effect,
+                                annotationRule.recursive
+                            )
+                        )
+                    }
+                }
+
+                put(name, surfaceRules)
+            }
+        }
+
+        // If the map is empty then there are no rules so return null.
+        if (rulesBySurfaceName.isEmpty()) return null
+
+        // Create and return the rules.
+        return ApiSurfaceRules(
+            apiSurfaces,
+            rulesBySurfaceName,
+        )
+    }
+
     /** Create [ApiSurfaceRules] from the command line options. */
-    internal fun createApiSurfaceRulesFromOptions(): ApiSurfaceRules {
+    internal fun createApiSurfaceRulesFromOptions(): ApiSurfaceRules? {
+        if (!atLeastOneApiSelectionOptionWasSpecified()) return null
+
         val surfaces = apiSurfaces
         val main = surfaces.main
         val base = surfaces.base
@@ -298,8 +453,6 @@ class ApiSelectionOptions(
 
     val apiSurfaces by
         lazy(LazyThreadSafetyMode.NONE) {
-            val apiSurfacesConfig = apiSurfacesConfigProvider()
-            val checkSurfaceConsistency = checkSurfaceConsistencyProvider()
             createApiSurfaces(
                 showUnannotatedOption,
                 apiSurface,
