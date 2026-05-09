@@ -19,7 +19,6 @@ package com.android.tools.metalava
 import com.android.tools.metalava.manifest.Manifest
 import com.android.tools.metalava.manifest.emptyManifest
 import com.android.tools.metalava.model.ANDROIDX_REQUIRES_PERMISSION
-import com.android.tools.metalava.model.ANDROID_ANNOTATION_PREFIX
 import com.android.tools.metalava.model.AnnotationItem
 import com.android.tools.metalava.model.BaseItemVisitor
 import com.android.tools.metalava.model.BaseTypeVisitor
@@ -103,6 +102,9 @@ class ApiAnalyzer(
 
         /** Configuration for [AnnotationsMerger] instances this needs to create. */
         val annotationsMergerConfig: AnnotationsMerger.Config = AnnotationsMerger.Config(),
+
+        /** Determines whether it is necessary to perform the [Issues.UNHIDDEN_SYSTEM_API] check. */
+        val needUnhiddenSystemApiCheck: Boolean = true,
     )
 
     /** All packages in the API */
@@ -611,7 +613,10 @@ class ApiAnalyzer(
             !reporter.isSuppressed(Issues.REQUIRES_SYSTEM_PERMISSION) &&
                 config.apiSurface == "system" &&
                 !config.manifest.isEmpty()
-        val checkHiddenShowAnnotations = !reporter.isSuppressed(Issues.UNHIDDEN_SYSTEM_API)
+
+        // Only check for hidden show annotations if it is needed and it is not suppressed.
+        val checkHiddenShowAnnotations =
+            config.needUnhiddenSystemApiCheck && !reporter.isSuppressed(Issues.UNHIDDEN_SYSTEM_API)
 
         codebase.accept(
             object :
@@ -665,11 +670,8 @@ class ApiAnalyzer(
                             // and a hide annotation on another but is neither a show or hide
                             // annotation.
                             .firstOrNull(AnnotationItem::isShowAnnotation)
-                            // All show annotations must have a non-null string otherwise they
-                            // would not have been matched.
-                            ?.qualifiedName
-                            ?.removePrefix(ANDROID_ANNOTATION_PREFIX)
-                            ?.let { annotationName ->
+                            ?.let { annotation ->
+                                val annotationName = annotation.qualifiedName
                                 reporter.report(
                                     Issues.UNHIDDEN_SYSTEM_API,
                                     item,

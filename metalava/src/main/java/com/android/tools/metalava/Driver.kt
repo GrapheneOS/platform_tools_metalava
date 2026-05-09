@@ -231,6 +231,15 @@ class Driver(
                 apiFlags = apiFlags,
                 apiSurfaces = apiSelectionOptions.apiSurfaces,
                 reporter = reporter,
+
+                // Allow hiding when --api-surface is not provided to maintain backwards
+                // compatibility.
+                //
+                // This behavior is a workaround to support AndroidX which does preserve the
+                // RestrictTo annotation.
+                // TODO(b/510724278): Remove, or use something else when AndroidX uses
+                //  --api-surface.
+                hideItemsOnClassPath = apiSelectionOptions.apiSurface == null,
             )
         }
 
@@ -286,6 +295,13 @@ class Driver(
                     nullabilityAnnotationsValidator =
                         nullabilityValidationOptions.validatorForMerging,
                 ),
+
+            // If the API surfaces are configured then any annotations that are used by related API
+            // surfaces but which are not needed to track the target API surface and all those that
+            // contribute to it are automatically treated as hidden. e.g. when generating the public
+            // API, @SystemApi is treated as a hide annotation. That means there is no need to
+            // perform the UnhiddenSystemApi check.
+            needUnhiddenSystemApiCheck = apiSelectionOptions.apiSurface == null,
         )
     }
 

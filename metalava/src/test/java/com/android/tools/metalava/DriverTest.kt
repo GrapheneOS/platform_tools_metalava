@@ -375,11 +375,11 @@ abstract class DriverTest :
         /** Any jars to add to the class path */
         classpath: Array<TestFile>? = null,
         /** The API signature content (corresponds to --api) */
-        @Language("TEXT") api: String? = null,
+        @Language("TEXT") expectedApiSignature: String? = null,
         /** The removed API (corresponds to --removed-api) */
         removedApi: String? = null,
         /** Expected stubs (corresponds to --stubs) */
-        stubFiles: Array<TestFile> = emptyArray(),
+        expectedStubFiles: Array<TestFile> = emptyArray(),
         /**
          * Whether to ignore parameter names when comparing stub files. Should only be true when
          * generating stubs from signature files.
@@ -936,7 +936,7 @@ abstract class DriverTest :
 
         var stubsDir: File? = null
         val stubsArgs =
-            if (stubFiles.isNotEmpty() || stubPaths != null || checkCompilation) {
+            if (expectedStubFiles.isNotEmpty() || stubPaths != null || checkCompilation) {
                 stubsDir = getOrCreateFolder("stubs")
                 if (docStubs) {
                     arrayOf(ARG_DOC_STUBS, stubsDir.path)
@@ -1250,12 +1250,16 @@ abstract class DriverTest :
             )
         }
 
-        if (api != null) {
+        if (expectedApiSignature != null) {
             assertTrue(
                 "${apiFile.path} does not exist even though --api was used",
                 apiFile.exists()
             )
-            assertSignatureFilesMatch(api, apiFile.readText(), expectedFormat = format)
+            assertSignatureFilesMatch(
+                expectedApiSignature,
+                apiFile.readText(),
+                expectedFormat = format
+            )
             // Make sure we can read back the files we write
             ApiFile.parseApi(SignatureFile.fromFiles(apiFile), Codebase.Config.NOOP)
         }
@@ -1351,8 +1355,8 @@ abstract class DriverTest :
             assertEquals("stub paths", stubPaths.joinToString("\n"), stubsCreated)
         }
 
-        if (stubFiles.isNotEmpty()) {
-            for (expected in stubFiles) {
+        if (expectedStubFiles.isNotEmpty()) {
+            for (expected in expectedStubFiles) {
                 val actual = File(stubsDir!!, expected.targetRelativePath)
                 if (!actual.exists()) {
                     throw FileNotFoundException(
@@ -2163,15 +2167,71 @@ val TYPE_USE_FORMAT =
  *
  * @param surface the name of the surface, adding as [ARG_API_SURFACE].
  * @param configFile the config file that will define [surface].
+ * @param commandLineOptions the command line options that are equivalent to [surface].
  */
 data class KnownApiSurface(
     val surface: String,
     val configFile: TestFile,
+    val commandLineOptions: List<String> = emptyList(),
 ) {
     companion object {
-        val SYSTEM = KnownApiSurface("system", KnownConfigFiles.configKnownTestSurfaces)
+        /** The public API as used by Android. */
+        val PUBLIC =
+            KnownApiSurface(
+                "public",
+                KnownConfigFiles.configKnownTestSurfaces,
+                listOf(
+                    ARG_SHOW_UNANNOTATED,
+                ),
+            )
+
+        /** The system API as used by Android. */
+        val SYSTEM =
+            KnownApiSurface(
+                "system",
+                KnownConfigFiles.configKnownTestSurfaces,
+                listOf(
+                    ARG_SHOW_ANNOTATION,
+                    "android.annotation.SystemApi(client=android.annotation.SystemApi.Client.PRIVILEGED_APPS)",
+                ),
+            )
+
+        /** The system API plus public API. */
         val SYSTEM_WITH_PUBLIC =
-            KnownApiSurface("system-with-public", KnownConfigFiles.configSystemWithPublicSurface)
-        val TEST = KnownApiSurface("test", KnownConfigFiles.configKnownTestSurfaces)
+            KnownApiSurface(
+                "system-with-public",
+                KnownConfigFiles.configSystemWithPublicSurface,
+                listOf(
+                    ARG_SHOW_UNANNOTATED,
+                    ARG_SHOW_ANNOTATION,
+                    "android.annotation.SystemApi(client=android.annotation.SystemApi.Client.PRIVILEGED_APPS)",
+                ),
+            )
+
+        /** The module-lib API as used by Android. */
+        val MODULE_LIB =
+            KnownApiSurface(
+                "module-lib",
+                KnownConfigFiles.configKnownTestSurfaces,
+                listOf(
+                    ARG_SHOW_FOR_STUB_PURPOSES_ANNOTATION,
+                    "android.annotation.SystemApi(client=android.annotation.SystemApi.Client.PRIVILEGED_APPS)",
+                    ARG_SHOW_ANNOTATION,
+                    "android.annotation.SystemApi(client=android.annotation.SystemApi.Client.MODULE_LIBRARIES)",
+                ),
+            )
+
+        /** The test API as used by Android. */
+        val TEST =
+            KnownApiSurface(
+                "test",
+                KnownConfigFiles.configKnownTestSurfaces,
+                listOf(
+                    ARG_SHOW_FOR_STUB_PURPOSES_ANNOTATION,
+                    "android.annotation.SystemApi(client=android.annotation.SystemApi.Client.PRIVILEGED_APPS)",
+                    ARG_SHOW_ANNOTATION,
+                    "android.annotation.TestApi",
+                ),
+            )
     }
 }

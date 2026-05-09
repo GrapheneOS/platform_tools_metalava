@@ -32,8 +32,6 @@ class ShowAnnotationTest : DriverTest() {
     fun `Basic showAnnotation test`() {
         check(
             apiSurface = KnownApiSurface.SYSTEM,
-            expectedIssues =
-                "src/test/pkg/Foo.java:18: error: @SystemApi APIs must also be marked @hide: method test.pkg.Foo.method4() [UnhiddenSystemApi]",
             sourceFiles =
                 arrayOf(
                     java(
@@ -53,10 +51,6 @@ class ShowAnnotationTest : DriverTest() {
                          * @hide Always hidden
                          */
                         public void method3() { }
-
-                        @SystemApi
-                        public void method4() { }
-
                     }
                     """
                     ),
@@ -69,12 +63,11 @@ class ShowAnnotationTest : DriverTest() {
                     ),
                     systemApiSource,
                 ),
-            api =
+            expectedApiSignature =
                 """
                 package test.pkg {
                   public class Foo {
                     method public void method2();
-                    method public void method4();
                   }
                 }
                 """
@@ -87,8 +80,6 @@ class ShowAnnotationTest : DriverTest() {
             // Use system-with-public as it is equivalent to `--show-annotation` and
             // `--show-unannotated`.
             apiSurface = KnownApiSurface.SYSTEM_WITH_PUBLIC,
-            expectedIssues =
-                "src/test/pkg/Foo.java:18: error: @SystemApi APIs must also be marked @hide: method test.pkg.Foo.method4() [UnhiddenSystemApi]",
             sourceFiles =
                 arrayOf(
                     java(
@@ -108,10 +99,6 @@ class ShowAnnotationTest : DriverTest() {
                          * @hide Always hidden
                          */
                         public void method3() { }
-
-                        @SystemApi
-                        public void method4() { }
-
                     }
                     """
                     ),
@@ -124,7 +111,7 @@ class ShowAnnotationTest : DriverTest() {
                     ),
                     systemApiSource,
                 ),
-            api =
+            expectedApiSignature =
                 """
                 package foo.bar {
                   public class Bar {
@@ -136,7 +123,6 @@ class ShowAnnotationTest : DriverTest() {
                     ctor public Foo();
                     method public void method1();
                     method public void method2();
-                    method public void method4();
                   }
                 }
                 """
@@ -181,7 +167,7 @@ class ShowAnnotationTest : DriverTest() {
                     ),
                     testApiSource,
                 ),
-            api =
+            expectedApiSignature =
                 """
                 package test.pkg {
                   public class Bar {
@@ -233,7 +219,7 @@ class ShowAnnotationTest : DriverTest() {
                     """
                     ),
                 ),
-            stubFiles =
+            expectedStubFiles =
                 arrayOf(
                     java(
                         """
@@ -261,7 +247,7 @@ class ShowAnnotationTest : DriverTest() {
                     )
                 ),
             // Empty API: showUnannotated=false
-            api = "",
+            expectedApiSignature = "",
         )
     }
 
@@ -309,7 +295,7 @@ class ShowAnnotationTest : DriverTest() {
                     ARG_SHOW_SINGLE_ANNOTATION,
                     "android.annotation.SystemApi",
                 ),
-            api =
+            expectedApiSignature =
                 """
                 package test.pkg {
                   public class Foo {
@@ -414,7 +400,7 @@ class ShowAnnotationTest : DriverTest() {
                     ARG_SHOW_ANNOTATION,
                     "androidx.annotation.RestrictTo(androidx.annotation.RestrictTo.Scope.LIBRARY_GROUP)",
                 ),
-            api =
+            expectedApiSignature =
                 """
                 package test.pkg {
                   public class Foo {
@@ -474,7 +460,7 @@ class ShowAnnotationTest : DriverTest() {
                     ARG_SHOW_ANNOTATION,
                     "test.annotation.Api(type=test.annotation.Api.Type.A)",
                 ),
-            api =
+            expectedApiSignature =
                 """
                 package test.pkg {
                   public class Foo {
@@ -508,7 +494,7 @@ class ShowAnnotationTest : DriverTest() {
                     ),
                     intDefAnnotationSource,
                 ),
-            api =
+            expectedApiSignature =
                 """
                 // Signature format: 4.0
                 package androidx.room {
@@ -572,7 +558,7 @@ class ShowAnnotationTest : DriverTest() {
                     restrictToSource,
                 ),
             expectedIssues = null,
-            api =
+            expectedApiSignature =
                 """
                 // Signature format: 4.0
                 package a {
@@ -655,7 +641,7 @@ class ShowAnnotationTest : DriverTest() {
                     ARG_SHOW_ANNOTATION,
                     "test.annotation.Api",
                 ),
-            api =
+            expectedApiSignature =
                 """
                 package test.pkg {
                   public class Foo {
@@ -687,7 +673,7 @@ class ShowAnnotationTest : DriverTest() {
                     publishedApiSource
                 ),
             extraArguments = arrayOf(ARG_SHOW_ANNOTATION, "kotlin.PublishedApi"),
-            api =
+            expectedApiSignature =
                 """
                 // Signature format: 4.0
                 package test.pkg {
@@ -726,7 +712,7 @@ class ShowAnnotationTest : DriverTest() {
                     "UnhiddenSystemApi",
                     ARG_SHOW_UNANNOTATED
                 ),
-            api =
+            expectedApiSignature =
                 """
                 package test.pkg {
                   public final class Foo {
@@ -807,7 +793,7 @@ class ShowAnnotationTest : DriverTest() {
             expectedIssues =
                 """
                 """,
-            api =
+            expectedApiSignature =
                 """
                 package test.pkg {
                   public class Class1 {
@@ -820,7 +806,7 @@ class ShowAnnotationTest : DriverTest() {
                   }
                 }
                 """,
-            stubFiles =
+            expectedStubFiles =
                 arrayOf(
                     java(
                         """
@@ -889,7 +875,7 @@ class ShowAnnotationTest : DriverTest() {
                     ARG_SHOW_FOR_STUB_PURPOSES_ANNOTATION,
                     "android.annotation.TestApi",
                 ),
-            api =
+            expectedApiSignature =
                 """
                 package test.pkg {
                   public class Foo {
@@ -898,7 +884,7 @@ class ShowAnnotationTest : DriverTest() {
                   }
                 }
                 """,
-            stubFiles =
+            expectedStubFiles =
                 arrayOf(
                     java(
                         "test/pkg/Foo.java",
