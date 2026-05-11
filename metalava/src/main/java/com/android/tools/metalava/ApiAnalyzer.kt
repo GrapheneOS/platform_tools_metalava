@@ -656,28 +656,10 @@ class ApiAnalyzer(
                         // TODO: Check opposite (doc tag but no annotation)
                     }
 
-                    if (
-                        checkHiddenShowAnnotations &&
-                            item.hasShowAnnotation() &&
-                            !item.originallyHidden &&
-                            !item.showability.showNonRecursive()
-                    ) {
-                        item.modifiers
-                            .annotations()
-                            // Find the first show annotation. Just because item.hasShowAnnotation()
-                            // is true does not mean that there must be one show annotation as a
-                            // revert annotation could be treated as a show annotation on one item
-                            // and a hide annotation on another but is neither a show or hide
-                            // annotation.
-                            .firstOrNull(AnnotationItem::isShowAnnotation)
-                            ?.let { annotation ->
-                                val annotationName = annotation.qualifiedName
-                                reporter.report(
-                                    Issues.UNHIDDEN_SYSTEM_API,
-                                    item,
-                                    "@$annotationName APIs must also be marked @hide: ${item.describe()}"
-                                )
-                            }
+                    if (checkHiddenShowAnnotations) {
+                        checkEnsureShowAnnotationsAreExplicitlyHidden(item)
+                    } else {
+                        checkEnsureShowAnnotationsAreNotExplicitlyHidden(item)
                     }
                 }
 
@@ -738,6 +720,68 @@ class ApiAnalyzer(
                 }
             }
         )
+    }
+
+    /**
+     * Check to make sure that [item] does not have show annotations without being explicitly
+     * hidden.
+     *
+     * This is not called when the API surfaces are defined in the configuration file as that
+     * provides enough information to automatically hide items from a related but untracked surface.
+     */
+    private fun checkEnsureShowAnnotationsAreExplicitlyHidden(item: SelectableItem) {
+        if (
+            item.hasShowAnnotation() &&
+                !item.originallyHidden &&
+                !item.showability.showNonRecursive()
+        ) {
+            item.modifiers
+                .annotations()
+                // Find the first show annotation. Just because item.hasShowAnnotation() is true
+                // does not mean that there must be one show annotation as a revert annotation could
+                // be treated as a show annotation on one item and a hide annotation on another but
+                // is neither a show nor hide annotation.
+                .firstOrNull(AnnotationItem::isShowAnnotation)
+                ?.let { annotation ->
+                    val annotationName = annotation.qualifiedName
+                    reporter.report(
+                        Issues.UNHIDDEN_SYSTEM_API,
+                        item,
+                        "@$annotationName APIs must also be marked @hide: ${item.describe()}"
+                    )
+                }
+        }
+    }
+
+    /**
+     * Check to make sure that [item] does not have show annotations without being explicitly
+     * hidden.
+     */
+    private fun checkEnsureShowAnnotationsAreNotExplicitlyHidden(item: SelectableItem) {
+        if (
+            item.hasShowAnnotation() &&
+                // Only check for @hide doc tag. Testing for annotations would complicate this
+                // because
+                // it would be necessary to differentiate between
+                item.documentation?.isHidden == true &&
+                !item.showability.showNonRecursive()
+        ) {
+            item.modifiers
+                .annotations()
+                // Find the first show annotation. Just because item.hasShowAnnotation() is true
+                // does not mean that there must be one show annotation as a revert annotation could
+                // be treated as a show annotation on one item and a hide annotation on another but
+                // is neither a show nor hide annotation.
+                .firstOrNull(AnnotationItem::isShowAnnotation)
+                ?.let { annotation ->
+                    val annotationName = annotation.qualifiedName
+                    reporter.report(
+                        Issues.HIDDEN_SHOW_ANNOTATION,
+                        item,
+                        "@$annotationName APIs must not be marked @hide: ${item.describe()}"
+                    )
+                }
+        }
     }
 
     // TODO: Switch to visitor iteration
