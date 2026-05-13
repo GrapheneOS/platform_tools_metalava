@@ -1633,4 +1633,246 @@ class CommonPropertyItemTest : BaseModelTest() {
             assertThat(withContextParam.hashCode()).isNotEqualTo(withoutContextParam.hashCode())
         }
     }
+
+    @SupportedInputFormats(InputFormat.KOTLIN, InputFormat.SIGNATURE)
+    @Test
+    fun `Test findCorrespondingItemIn for properties`() {
+        val kotlinFile =
+            kotlin(
+                """
+                package test.pkg
+                class Foo {
+                    val foo: Int = 0
+                    val String.foo: Int get() = 0
+                    context(s: String) val foo: Int get() = 0
+                }
+                """
+            )
+        val signatureFile =
+            signature(
+                """
+                // Signature format: 5.0
+                package test.pkg {
+                  public final class Foo {
+                    property public int foo;
+                    property public int String.foo;
+                    property public int foo(context String s);
+                  }
+                }
+                """
+            )
+        // Use `runCodebaseTest` twice to create two separate codebases for testing
+        runCodebaseTest(kotlinFile, signatureFile) {
+            // This is the codebase created by the first `runCodebaseTest`
+            val previousCodebase = codebase
+            runCodebaseTest(kotlinFile, signatureFile) {
+                // This is the codebase created by the second `runCodebaseTest`
+                val currentCodebase = codebase
+                // Verify that there are two separate codebases
+                assertThat(previousCodebase).isNotSameInstanceAs(currentCodebase)
+
+                val previousClass = previousCodebase.assertClass("test.pkg.Foo")
+                val currentClass = currentCodebase.assertClass("test.pkg.Foo")
+
+                val previousRegularVal = previousClass.assertProperty("foo")
+                val currentRegularVal = currentClass.assertProperty("foo")
+                assertThat(currentRegularVal.findCorrespondingItemIn(previousCodebase))
+                    .isSameInstanceAs(previousRegularVal)
+
+                val previousExtensionVal = previousClass.assertProperty("foo", "java.lang.String")
+                val currentExtensionVal = currentClass.assertProperty("foo", "java.lang.String")
+                assertThat(currentExtensionVal.findCorrespondingItemIn(previousCodebase))
+                    .isSameInstanceAs(previousExtensionVal)
+
+                val previousContextVal =
+                    previousClass.assertProperty(
+                        "foo",
+                        contextParameterTypeStrings = listOf("java.lang.String")
+                    )
+                val currentContextVal =
+                    currentClass.assertProperty(
+                        "foo",
+                        contextParameterTypeStrings = listOf("java.lang.String")
+                    )
+                assertThat(currentContextVal.findCorrespondingItemIn(previousCodebase))
+                    .isSameInstanceAs(previousContextVal)
+
+                val previousContextParam = previousContextVal.contextParameters[0]
+                val currentContextParam = currentContextVal.contextParameters[0]
+                assertThat(currentContextParam.findCorrespondingItemIn(previousCodebase))
+                    .isSameInstanceAs(previousContextParam)
+            }
+        }
+    }
+
+    @SupportedInputFormats(InputFormat.KOTLIN)
+    @Test
+    fun `Test getter and setter for properties with context parameters`() {
+        runCodebaseTest(
+            kotlin(
+                """
+                package test.pkg
+                class Foo {
+                    context(_: String)
+                    var oneContextParam: Int
+                        get() = 0
+                        set(value) {}
+
+                    context(_: String, _: Int)
+                    var twoContextParam: Int
+                        get() = 0
+                        set(value) {}
+
+                    context(_: String)
+                    var String.withContextParamAndReceiver: Int
+                        get() = 0
+                        set(value) {}
+                }
+                """
+            )
+        ) {
+            val fooClass = codebase.assertClass("test.pkg.Foo")
+            val oneContextParam =
+                fooClass.assertProperty(
+                    "oneContextParam",
+                    contextParameterTypeStrings = listOf("java.lang.String")
+                )
+            assertThat(oneContextParam.getter).isNotNull()
+            assertThat(oneContextParam.getter.toString())
+                .isEqualTo("method test.pkg.Foo.getOneContextParam(String)")
+            assertThat(oneContextParam.setter).isNotNull()
+            assertThat(oneContextParam.setter.toString())
+                .isEqualTo("method test.pkg.Foo.setOneContextParam(String, int)")
+
+            val twoContextParam =
+                fooClass.assertProperty(
+                    "twoContextParam",
+                    contextParameterTypeStrings = listOf("java.lang.String", "int")
+                )
+            assertThat(twoContextParam.getter).isNotNull()
+            assertThat(twoContextParam.getter.toString())
+                .isEqualTo("method test.pkg.Foo.getTwoContextParam(String, int)")
+            assertThat(twoContextParam.setter).isNotNull()
+            assertThat(twoContextParam.setter.toString())
+                .isEqualTo("method test.pkg.Foo.setTwoContextParam(String, int, int)")
+
+            val withContextParamAndReceiver =
+                fooClass.assertProperty(
+                    "withContextParamAndReceiver",
+                    receiverTypeString = "java.lang.String",
+                    contextParameterTypeStrings = listOf("java.lang.String")
+                )
+            assertThat(withContextParamAndReceiver.getter).isNotNull()
+            assertThat(withContextParamAndReceiver.getter.toString())
+                .isEqualTo("method test.pkg.Foo.getWithContextParamAndReceiver(String, String)")
+            assertThat(withContextParamAndReceiver.setter).isNotNull()
+            assertThat(withContextParamAndReceiver.setter.toString())
+                .isEqualTo(
+                    "method test.pkg.Foo.setWithContextParamAndReceiver(String, String, int)"
+                )
+        }
+    }
+
+    @SupportedInputFormats(InputFormat.KOTLIN)
+    @Test
+    fun `Test getter and setter for properties with value class context parameters`() {
+        runCodebaseTest(
+            inputSet(
+                kotlin(
+                    """
+                    package test.pkg
+                    @JvmInline value class IntValue(val value: Int)
+                    class Foo {
+                        @get:JvmName("getWithJvmName")
+                        @set:JvmName("setWithJvmName")
+                        context(_: IntValue)
+                        var varWithJvmName: Int
+                            get() = 0
+                            set(value) {}
+
+                        context(_: IntValue)
+                        var varWithoutJvmName: Int
+                            get() = 0
+                            set(value) {}
+                    }
+                    """
+                )
+            ),
+            compiledSourceJar =
+                base64gzip(
+                    "test.jar",
+                    // kotlinc version info: kotlinc-jvm 2.3.20 (JRE 21.0.9+10-b1163.91)
+                    "" +
+                        "H4sIAAAAAAAA/41WeTjU6xf/muwRjbFlr0myjIlBU6PMFWMbhoQIM9luZBBT" +
+                        "STOG3HSzDcZy25AluyzZu6XIvmSNwZVdjH0ZKven/uiq5/l173mf89/7fM77" +
+                        "nuecz+eDM97DDgG4ubkBAJADdgcE4AewepZoFUNTfVUs2tRQX++sJQyrf86S" +
+                        "A2ADMtrA200AsIJtaTYxVoG95TdWUWxraS+2gHerj0xcgRlhlQ2xb0nZJRaL" +
+                        "Rio+ikYtLUpWi22qjY0tYxOjEyAAZ8zFXSB0tAC5U0lrJ3H/9x2iAA/g5+Lr" +
+                        "p+rt4aZqSPSzIlwmucCcLhN8fb89hWxp7CVxDrI9v+aBegR1eoJ1OqIj0zHg" +
+                        "301USKfJp/HQTb1tDe7K8SvLtzX8UauKcspplhVZ3GvzlK0QHVcE8MTcMVII" +
+                        "kXrBI9cmHsVs+J2mv+Ezj/xrc/5a28MXf3/+LACULVXoDD6T1LL7S8UlItsO" +
+                        "3oxVAsklLySqqNtp5qTPjbVK5UzrCwrijKwYGFlamxgoxSrgCB//fgVzgzMc" +
+                        "wfOlTG6+qXZ8Oy9f+TONMoK1cdfVdAeR8kRNtU2H0nXxTfsPZSqazOX4njt4" +
+                        "A9mb7fkD89WY1GS5yBBeqdcg3Ycml6L6HwSHjXv2zlqRjPEnyJpd/eOUx+f5" +
+                        "E+BN5YZBSys2j65KOtX7XL2wFVif0L8k3FmUeuvlb6tI3l/Lg3PmAiLYNSTS" +
+                        "H9xm48tOWySBfRh+pQnudvGqF2nT5shRbUhnjWKhrRA9eyyPwCsuHJvYS5uM" +
+                        "O2Ml60p+i2iOFNCI0Vz+XJfUihLG3e9pHVBvN349y+276ukedK/KU4Md7JZq" +
+                        "sKmJsN5E4fjL4K+Pe5UV4HD7xxU/1Nn2+Ei0PrbzYJXQTYlRhMkHvaOa5fX4" +
+                        "jSwZO9BAlsfEHbcBOOtAESUsVPxV40LvYJF963yJYv+EVV1m5207xDDSpvCC" +
+                        "b7MftqjRSEnHS39ZcISN7pIgumo7rn7fmq5H3L+1MvY8J1syLrs7asNyKy0/" +
+                        "04LnrWQq0mRFttUCuXmDsHrdS3+ydhR3MLeZ3sJhSuHjikuWtpXuEh7AuEHs" +
+                        "sRwYPVPUp1lGbEHwsL9JX/zYFvCxeK25lER7PLoleH7tbG/5I5uIa4XCo7G8" +
+                        "igTtK8sRNJNEenJV7YkTw4OkLLFBldV7y9CGVFeXLnfUMa1mEesKK0QzRzFh" +
+                        "ZVhrX26Fq8+1utyPAaS83suQPC5Nr5ic1mwP69xg5ju/Gy9s8yoyPM4GZbFi" +
+                        "PrT2C33aSBbug4fAz59KsY/XyEAilpS6yVYySZ1i6+HgWQfqFFUsj6pwev9p" +
+                        "FnZ5pHh87/RsaDlNDKmjSKImrLawwWRGepKet2jToA4rx7kp1081kJKCXvFF" +
+                        "eqee1p+Rz5gar78w+9RU6v0kxVEn875zdkDrn9CK7UQH8A0VSotTpVTZBfdl" +
+                        "s4YFQd45M2ld6ZGIim7WRjV/6doNIyd2tS0BTgbtkHMaPImzYJ5maTICG16u" +
+                        "qYDNCbv8EotJZB5zD8WQ9auXX5Eao9oFkjZe9/yu24IN/8y5luDr0ffGosom" +
+                        "u489GD5VddFh/Vl0FuWcc5XLKnS4JniBfAvxvnh6b8Nat5zIx1nhuhhRyJSM" +
+                        "TeDzE/bybTO50OG6APJGWPobig6UJRQc9OidHDjgfYnVMdRieuR78gIFLPEo" +
+                        "gC3pbTU2JxQhAamsDqIGCfCN8+eORKNdtjteYmyGqN5Pbx+RELuajGS9Q9dK" +
+                        "TEk5S4ZIhkgNrilfm7ZHJvrAJ2SZI3fdJL3hLJkvdKQi6W6NZgeAda6f0RF4" +
+                        "Nx3pe3n9yEQWWDMhtBjFtXQIxkgfAh2EWNYWiNSJBL85cxEXE6MhLIToCemK" +
+                        "J+I/Fnok9scdOiKwzWn24Pl1tSX8gchthbGTxua5DfIf2062oxbqUQufWJvM" +
+                        "k1RhZTWbTqGi5fxiu6zfCJzhNcSqQruZyhrihEsxk9nAh+Ak9wjc3AxBK8VJ" +
+                        "iHR2YNNoBINGbUf4+Ac3IW15fF+s182KDdS8Z6V21J3DT+bgJt0nU+a20OlS" +
+                        "G4q3dB8/CQ6hC+maz8SM0SVK3hC1HmunQorple/nlRzEGtlIhT4dAY7a0x2F" +
+                        "xxdYBCfyYaK1OO8T/urFNMaVdOMef9Veg/354Rl8mRYYJJT79GIcJqX6We1i" +
+                        "VqANYhOiVTF0GlGREu2U2HQukWCyJpDgH6fdLCkzc/QWY6A3Jk/UX+N5LuPo" +
+                        "s1MDNozrAZ/k+sZ7WpYwGQx9c39M5TkT8UOlyCS1olI989RAvZ5e978jmg6b" +
+                        "+zMstGHqPRTYqeiRspixQPlxdqhgo6FWmVWqLNjBI3IaMfQLSllSd51OeXHo" +
+                        "Em6WEPby5pBAdWtm3+q6Y1UrTM5pzbueGbP454DAyz/yFGiUdt/gd6Kn0Ga3" +
+                        "ZOn5q6+p0hGbiuHr16rvFWR27XEfkzkY/3KmMEsVq5Vahlnfx1R0N+G1Z/GO" +
+                        "hR2QNXJeY+/GyXs8FISDYntBRSGLUJb0w0Xn6aTQgxHq0TcFK3QC42nmh/Nk" +
+                        "y6ioOXQ2lyHSglweGg3tcrYI5Vc7WkA99ur2lUkeabMmh8HhaSRTGI4eehpW" +
+                        "1Wj/jr9+KCTwvtEeRojjwSH5shRk+Ry+qQZxd58rfHaENx+MHjkwWUrYmwjq" +
+                        "4+gEVerILU1xELkHoensypX3cSV2oDGQ0IuvGjtpvWIUDgIAKvvPhlpiZ6i/" +
+                        "ab0n4RIR5uHld/kS0dHTy5l02eXbdDvh8XjXnbxI7cAn1ybXAV9rWMv4d4N3" +
+                        "UMS+6jgbCAL8U2W3xn9xFN/Hv/qLH+F27+gXY/BP3NnJf7MJP6Ltbg74OzRR" +
+                        "DuBnW/4j0O4OSHwHNMcF/KfO4ow5OL/cZ985x9l2Pv4FGPgfyblK9J4JAAA="
+                )
+        ) {
+            val fooClass = codebase.assertClass("test.pkg.Foo")
+            val varWithJvmName =
+                fooClass.assertProperty(
+                    "varWithJvmName",
+                    contextParameterTypeStrings = listOf("test.pkg.IntValue")
+                )
+            assertThat(varWithJvmName.getter).isNotNull()
+            assertThat(varWithJvmName.getter.toString())
+                .isEqualTo("method test.pkg.Foo.getWithJvmName(int)")
+            assertThat(varWithJvmName.setter).isNotNull()
+            assertThat(varWithJvmName.setter.toString())
+                .isEqualTo("method test.pkg.Foo.setWithJvmName(int, int)")
+
+            val varWithoutJvmName =
+                fooClass.assertProperty(
+                    "varWithoutJvmName",
+                    contextParameterTypeStrings = listOf("test.pkg.IntValue")
+                )
+            assertThat(varWithoutJvmName.getter).isNull()
+            assertThat(varWithoutJvmName.setter).isNull()
+        }
+    }
 }

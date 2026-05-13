@@ -26,7 +26,7 @@ import com.android.tools.metalava.model.api.surface.ApiSurfaces
 
 /** Helps determine to which api surface a [SelectableItem] belongs. */
 class ApiSurfaceSelector(
-    apiSurfaceRules: ApiSurfaceRules = ApiSurfaceRules(),
+    apiSurfaceRules: ApiSurfaceRules = ApiSurfaceRules.DEFAULT,
 ) {
     /** True if unannotated items should be included in the main [ApiSurface]. */
     val showUnannotated: Boolean
@@ -39,18 +39,32 @@ class ApiSurfaceSelector(
 
     /**
      * Associates an annotation pattern, e.g. `--show-annotation android.annotation.TestApi` with
-     * its [Showability].
+     * its [Result].
      */
-    internal val matcher: AnnotationMatcher<Showability>
+    internal val matcher: AnnotationMatcher<Result>
 
     init {
-        var hasShowUnannotatedOnMain = false
+        var unannotatedSurface: ApiSurface? = null
         var hasShowForStubs = false
         var hasHideAnnotations = false
 
         val matcherRules = buildList {
-            fun addMatcherRule(annotated: SelectAnnotated, showability: Showability) {
-                add(AnnotationMatcher.Rule(annotated.annotationPattern, showability))
+            fun addMatcherRule(
+                surface: ApiSurface,
+                annotated: SelectAnnotated,
+                showability: Showability,
+            ) {
+                add(
+                    AnnotationMatcher.Rule(
+                        annotated.annotationPattern,
+                        Result(
+                            showability,
+                            surface,
+                            annotated.effect == Effect.SHOW,
+                            annotated.recursive,
+                        )
+                    )
+                )
             }
             val apiSurfaces = apiSurfaceRules.apiSurfaces
 
@@ -66,9 +80,7 @@ class ApiSurfaceSelector(
                         require(isNarrowest) {
                             "unannotated rule is only allowed on narrowest surface $narrowest but was found on $surface"
                         }
-                        if (surface.isMain) {
-                            hasShowUnannotatedOnMain = true
-                        }
+                        unannotatedSurface = surface
                     } else if (rule is SelectAnnotated) {
                         val effect = rule.effect
                         if (effect == Effect.HIDE) {
@@ -76,13 +88,13 @@ class ApiSurfaceSelector(
                                 "hide rules are only allowed on narrowest surface $narrowest but $rule was found on $surface"
                             }
                             hasHideAnnotations = true
-                            addMatcherRule(rule, HIDE)
+                            addMatcherRule(surface, rule, HIDE)
                         } else if (effect == Effect.SHOW) {
                             if (surface.isMain) {
                                 if (rule.recursive) {
-                                    addMatcherRule(rule, SHOW)
+                                    addMatcherRule(surface, rule, SHOW)
                                 } else {
-                                    addMatcherRule(rule, SHOW_SINGLE)
+                                    addMatcherRule(surface, rule, SHOW_SINGLE)
                                 }
                             } else {
                                 // TODO(b/508331653): Remove this restriction which only exists due
@@ -93,7 +105,7 @@ class ApiSurfaceSelector(
                                     "non-recursive rules are only allowed on main surface $main but was found on $surface"
                                 }
                                 hasShowForStubs = true
-                                addMatcherRule(rule, SHOW_FOR_STUBS)
+                                addMatcherRule(surface, rule, SHOW_FOR_STUBS)
                             }
                         }
                     }
@@ -105,7 +117,10 @@ class ApiSurfaceSelector(
         val sortedRules = matcherRules.sortedWith(comparator)
 
         matcher = AnnotationMatcher.createFromRules(sortedRules)
-        showUnannotated = hasShowUnannotatedOnMain
+
+        // showUnannotated only affects the main surface.
+        showUnannotated = unannotatedSurface?.isMain == true
+
         hasAnyHideAnnotations = hasHideAnnotations
         hasAnyShowForStubPurposesAnnotations = hasShowForStubs
     }
@@ -117,7 +132,31 @@ class ApiSurfaceSelector(
      * Compute the [Showability] for [annotationItem], returns `null` if [annotationItem] does not
      * affect API selection.
      */
-    fun showability(annotationItem: AnnotationItem) = matcher.matchResult(annotationItem)
+    fun showability(annotationItem: AnnotationItem) =
+        matcher.matchResult(annotationItem)?.showability
+
+    /** Result of matching an [AnnotationItem] against the set of rules. */
+    internal data class Result(
+        /** The [Showability] of the [AnnotationItem]. */
+        val showability: Showability,
+
+        /** The [ApiSurface] to which the annotation applies. */
+        val surface: ApiSurface,
+
+        /**
+         * True if an item annotated with the annotation is shown in the [surface], false if it is
+         * hidden from the [surface].
+         */
+        val show: Boolean,
+
+        /**
+         * True if [show] applies to the contents of the annotated item, false if it only applies to
+         * the item itself.
+         */
+        val recursive: Boolean,
+    ) {
+        override fun toString() = showability.toString()
+    }
 
     companion object {
         /**
@@ -165,20 +204,11 @@ class ApiSurfaceSelector(
                 forStubsOnly = ShowOrHide.NO_EFFECT,
             )
 
-        /** Define a mapping from [Showability] instance to ordinal. */
-        private val showabilityOrdinal =
-            mapOf(
-                SHOW to 0,
-                SHOW_FOR_STUBS to 1,
-                SHOW_SINGLE to 2,
-                HIDE to 3,
-            )
-
         /**
          * Comparator that sorts [AnnotationMatcher.Rule] by
          * [AnnotationMatcher.Rule.annotationPattern].
          */
-        private val patternComparator: Comparator<AnnotationMatcher.Rule<Showability>> =
+        private val patternComparator: Comparator<AnnotationMatcher.Rule<Result>> =
             Comparator.comparing { it.annotationPattern }
 
         /**
@@ -186,11 +216,14 @@ class ApiSurfaceSelector(
          * [patternComparator]
          */
         private val comparator =
-            Comparator.comparing<AnnotationMatcher.Rule<Showability>, Int> {
-                    // First sort so that HIDE is last. That is because SHOW overrides HIDE.
-                    showabilityOrdinal[it.result]!!
-                }
-                // Then sort from longest (most specific pattern) to shortest. That is because a
+            // First sort so that HIDE is last. That is because SHOW overrides HIDE.
+            Comparator.comparing<AnnotationMatcher.Rule<Result>, Boolean> { !it.result.show }
+                // Then make sure that a rule that matches the main surface comes before any other
+                // surface.
+                .thenComparing { !it.result.surface.isMain }
+                // Then make sure that recursive rules come before non-recursive rules.
+                .thenComparing { !it.result.recursive }
+                // Finally, sort from longest (most specific pattern) to shortest. That is because a
                 // longer more specific pattern should be matched before a shorter, less specific
                 // one.
                 .thenDescending(patternComparator)
@@ -199,8 +232,8 @@ class ApiSurfaceSelector(
 
 /** Associates a list of [SurfaceSelectionRule]s with each [ApiSurface] in [ApiSurfaces.all]. */
 class ApiSurfaceRules(
-    internal val apiSurfaces: ApiSurfaces = ApiSurfaces.DEFAULT,
-    private val byName: Map<String, List<SurfaceSelectionRule>> = emptyMap(),
+    val apiSurfaces: ApiSurfaces,
+    private val byName: Map<String, List<SurfaceSelectionRule>>,
 ) {
     operator fun get(surfaceName: String) = byName[surfaceName]
 
@@ -218,6 +251,38 @@ class ApiSurfaceRules(
             append("    }\n")
         }
         append(")")
+    }
+
+    companion object {
+        /** Rules with "base" and "main" surfaces. */
+        private val ruleByNameWithBase =
+            mapOf(
+                "base" to listOf(SurfaceSelectionRule.unannotated),
+                "main" to listOf(SurfaceSelectionRule.createAnnotationRule("test.api.MainApi")),
+            )
+
+        /** Rules with only a "main" surface. */
+        private val ruleByNameWithoutBase =
+            mapOf(
+                "main" to listOf(SurfaceSelectionRule.unannotated),
+            )
+
+        val DEFAULT = create(needsBase = false)
+
+        /**
+         * Create an [ApiSurfaceRules] with a "main" surface and, depending on [needsBase] as "base"
+         * surface too.
+         */
+        fun create(needsBase: Boolean) =
+            ApiSurfaceRules(
+                apiSurfaces = ApiSurfaces.create(needsBase = needsBase),
+                byName =
+                    if (needsBase) {
+                        ruleByNameWithBase
+                    } else {
+                        ruleByNameWithoutBase
+                    }
+            )
     }
 }
 
