@@ -18,9 +18,15 @@ package com.android.tools.metalava
 
 import com.android.tools.metalava.cli.common.BaseOptionGroupTest
 import com.android.tools.metalava.cli.common.MetalavaCliException
+import com.android.tools.metalava.config.AnnotationRuleConfig
 import com.android.tools.metalava.config.ApiSurfaceConfig
 import com.android.tools.metalava.config.ApiSurfacesConfig
+import com.android.tools.metalava.config.ContentsConfig
+import com.android.tools.metalava.config.EffectConfig
+import com.android.tools.metalava.config.SelectionCriteriaConfig
 import com.android.tools.metalava.model.ANDROID_SYSTEM_API
+import com.android.tools.metalava.model.api.surface.ApiSurface.Contents
+import com.android.tools.metalava.model.testing.api.assertState
 import com.google.common.truth.Truth.assertThat
 import org.junit.Assert.assertThrows
 import org.junit.Test
@@ -231,6 +237,98 @@ class ApiSelectionOptionsTest :
         ) {
             options.apiSurfaces.assertBaseWasNotCreated()
             assertThat(options.apiSurfaces.main.name).isEqualTo("public")
+        }
+    }
+
+    @Test
+    fun `Test configuring standalone surface`() {
+        runTestWithConfig(
+            ARG_API_SURFACE,
+            "restricted",
+            apiSurfacesConfig =
+                ApiSurfacesConfig(
+                    listOf(
+                        ApiSurfaceConfig(
+                            name = "public",
+                            selectionCriteria =
+                                SelectionCriteriaConfig(
+                                    unannotated = EffectConfig.SHOW,
+                                ),
+                        ),
+                        ApiSurfaceConfig(
+                            name = "intermediate",
+                            extends = "public",
+                            contents = ContentsConfig.STANDALONE,
+                            selectionCriteria =
+                                SelectionCriteriaConfig(
+                                    annotationRules =
+                                        listOf(
+                                            AnnotationRuleConfig(
+                                                pattern = "test.api.IntermediateApi",
+                                            ),
+                                        ),
+                                ),
+                        ),
+                        ApiSurfaceConfig(
+                            name = "restricted",
+                            extends = "intermediate",
+                            contents = ContentsConfig.STANDALONE,
+                            selectionCriteria =
+                                SelectionCriteriaConfig(
+                                    annotationRules =
+                                        listOf(
+                                            AnnotationRuleConfig(
+                                                pattern = "test.api.RestrictedApi",
+                                            ),
+                                        ),
+                                ),
+                        ),
+                        ApiSurfaceConfig(
+                            name = "other",
+                            extends = "intermediate",
+                            selectionCriteria =
+                                SelectionCriteriaConfig(
+                                    annotationRules =
+                                        listOf(
+                                            AnnotationRuleConfig(
+                                                pattern = "test.api.OtherApi",
+                                            ),
+                                        ),
+                                ),
+                        ),
+                    ),
+                )
+        ) {
+            assertThat(options.apiSurfaces.main.name).isEqualTo("restricted")
+            assertThat(options.apiSurfaces.main.contents).isEqualTo(Contents.STANDALONE)
+
+            // TODO(b/512837535): The restricted surface is supposed to include everything from the
+            //  public and intermediate surfaces. Currently, it does not. The @IntermediateApi
+            //  annotated items are in the `intermediate` API and unannotated items are in th
+            //  `public` API.
+            options.apiSurfaceSelector.assertState(
+                expectedMatcherState =
+                    """
+                        AnnotationMatcher(
+                            test.api.IntermediateApi -> {
+                                Entry(
+                                    result: SHOW
+                                )
+                            }
+                            test.api.OtherApi -> {
+                                Entry(
+                                    result: HIDE
+                                )
+                            }
+                            test.api.RestrictedApi -> {
+                                Entry(
+                                    result: SHOW
+                                )
+                            }
+                        )
+                    """,
+                expectedShowUnannotated = true,
+            )
         }
     }
 }
