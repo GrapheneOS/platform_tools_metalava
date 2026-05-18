@@ -80,11 +80,11 @@ import com.android.tools.metalava.model.text.prepareSignatureFileForTest
 import com.android.tools.metalava.reporter.ReporterEnvironment
 import com.android.tools.metalava.reporter.Severity
 import com.android.tools.metalava.reporter.ThrowingReporter
+import com.android.tools.metalava.testing.BaseTemporaryFolderOwner
 import com.android.tools.metalava.testing.JavacCompilationError
 import com.android.tools.metalava.testing.JavacHelper
 import com.android.tools.metalava.testing.KnownJarFiles
 import com.android.tools.metalava.testing.KnownSourceFiles
-import com.android.tools.metalava.testing.TemporaryFolderOwner
 import com.android.tools.metalava.testing.createFiles
 import com.android.tools.metalava.testing.findKotlinStdlibPaths
 import com.android.tools.metalava.testing.getAndroidJar
@@ -109,14 +109,11 @@ import org.junit.Assert.fail
 import org.junit.Before
 import org.junit.Rule
 import org.junit.rules.ErrorCollector
-import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 
 @RunWith(DriverTestRunner::class)
 abstract class DriverTest :
-    CodebaseCreatorConfigAware<SourceModelProvider>, TemporaryFolderOwner, Assertions {
-    @get:Rule override val temporaryFolder = TemporaryFolder()
-
+    CodebaseCreatorConfigAware<SourceModelProvider>, BaseTemporaryFolderOwner(), Assertions {
     @get:Rule val errorCollector = ErrorCollector()
 
     /** The [CodebaseCreatorConfig] under which this test will be run. */
@@ -190,7 +187,7 @@ abstract class DriverTest :
                     errorCollector.addError(AssertionError(message))
                 }
             } else {
-                val actualFailureMessage = cleanupString(sw.toString(), null).trim()
+                val actualFailureMessage = removeTestSpecificDirectories(sw.toString()).trim()
                 if (expectedToFail) {
                     if (
                         expectedFailureMessage != null &&
@@ -485,7 +482,7 @@ abstract class DriverTest :
          * Expected fail message and state, if any.
          *
          * If this is set to a non-empty string then this will expect the command to fail with that
-         * exact message (after [cleanupString] is called on it).
+         * exact message (after [removeTestSpecificDirectories] is called on it).
          *
          * This only needs to be set by tests that actually care about the failure message that is
          * output. Otherwise, leaving this unset will not check the failure message.
@@ -561,6 +558,11 @@ abstract class DriverTest :
         @Language("TEXT") apiLint: String? = null,
         /** The source files to pass to the analyzer */
         sourceFiles: Array<TestFile> = emptyArray(),
+        /**
+         * Additional source files that will be available on the source path but not included in the
+         * source files passed on the command line.
+         */
+        additionalSourcePathFiles: Array<TestFile> = emptyArray(),
         /** Lint project description */
         projectDescription: TestFile? = null,
         /** Jar file with the compiled sources loaded in addition to [sourceFiles]. */
@@ -647,9 +649,10 @@ abstract class DriverTest :
         // Unit test which checks that a signature file is as expected
         val androidJar = getAndroidJar()
 
-        val project = createProject(sourceFiles)
+        // Create the main project directory containing the source files.
+        val projectDir = createProjectDir(sourceFiles)
 
-        val sourcePathDir = File(project, "src")
+        val sourcePathDir = File(projectDir, "src")
         if (!sourcePathDir.isDirectory) {
             sourcePathDir.mkdirs()
         }
@@ -661,11 +664,30 @@ abstract class DriverTest :
             sourcePath = sourcePath + File.pathSeparator + sourcePath + "2"
         }
 
-        fun pathUnderProject(path: String): String = File(project, path).path
+        // Add any additional sources onto the source path.
+        if (additionalSourcePathFiles.isNotEmpty()) {
+            // Get the directory for the folder.
+            val dir = getOrCreateFolder("extra-source-files")
 
-        val projectDescriptionFile = projectDescription?.createFile(project)
+            // Create the files. Note, that Java files are created in a `src` subdirectory of the
+            // dir passed in to createFiles(File).
+            additionalSourcePathFiles.createFiles(dir)
 
-        val compiledSourceJarFile = compiledSourceJar?.createFile(project)
+            // Create a file for the `src` subdirectory.
+            val srcDir = dir.resolve("src")
+
+            // Add a label for it.
+            temporaryFolder.addTestLabelForFile(srcDir, "ADDITIONAL-SOURCE-PATH")
+
+            // Add it to the source path.
+            sourcePath = sourcePath + File.pathSeparator + srcDir
+        }
+
+        fun pathUnderProject(path: String): String = File(projectDir, path).path
+
+        val projectDescriptionFile = projectDescription?.createFile(projectDir)
+
+        val compiledSourceJarFile = compiledSourceJar?.createFile(projectDir)
         if (
             compiledSourceJarFile != null &&
                 Capability.JAR_WITH_SOURCES !in codebaseCreatorConfig.creator.capabilities
@@ -689,7 +711,7 @@ abstract class DriverTest :
                 val args = mutableListOf<String>()
                 sources.forEach { file ->
                     val signatureFile =
-                        File(project, "load-api${ if (++num == 1) "" else num.toString() }.txt")
+                        File(projectDir, "load-api${ if (++num == 1) "" else num.toString() }.txt")
                     signatureFile.writeSignatureText(file)
                     args.add(signatureFile.path)
                 }
@@ -716,7 +738,7 @@ abstract class DriverTest :
             if (classpath != null) {
                 val classpathString =
                     classpath
-                        .map { it.createFile(project) }
+                        .map { it.createFile(projectDir) }
                         .map { it.path }
                         .joinToString(separator = File.pathSeparator) { it }
 
@@ -729,10 +751,10 @@ abstract class DriverTest :
         val errorSeverityReportedIssues = StringBuilder()
         val reporterEnvironment =
             object : ReporterEnvironment {
-                override val rootFolder = project
+                override val rootFolder = projectDir
 
                 override fun printReport(message: String, severity: Severity) {
-                    val cleanedUpMessage = cleanupString(message, rootFolder).trim()
+                    val cleanedUpMessage = removeTestSpecificDirectories(message).trim()
                     if (severity == Severity.ERROR) {
                         errorSeverityReportedIssues.append(cleanedUpMessage).append('\n')
                     }
@@ -742,12 +764,12 @@ abstract class DriverTest :
 
         val configFileArgs =
             configFiles
-                .flatMap { listOf(ARG_CONFIG_FILE, it.indented().createFile(project).path) }
+                .flatMap { listOf(ARG_CONFIG_FILE, it.indented().createFile(projectDir).path) }
                 .toTypedArray()
 
         val mergeAnnotationsArgs =
             if (mergeXmlAnnotations != null) {
-                val merged = File(project, "merged-annotations.xml")
+                val merged = File(projectDir, "merged-annotations.xml")
                 merged.writeText(mergeXmlAnnotations.trimIndent())
                 arrayOf(ARG_MERGE_QUALIFIER_ANNOTATIONS, merged.path)
             } else {
@@ -756,7 +778,7 @@ abstract class DriverTest :
 
         val signatureAnnotationsArgs =
             if (mergeSignatureAnnotations != null) {
-                val merged = File(project, "merged-annotations.txt")
+                val merged = File(projectDir, "merged-annotations.txt")
                 merged.writeText(mergeSignatureAnnotations.trimIndent())
                 arrayOf(ARG_MERGE_QUALIFIER_ANNOTATIONS, merged.path)
             } else {
@@ -770,7 +792,7 @@ abstract class DriverTest :
                 val cls = ClassName(mergeJavaStubAnnotations)
                 val pkg = cls.packageName
                 val relative = pkg?.replace('.', File.separatorChar) ?: "."
-                val merged = File(project, "qualifier/$relative/${cls.className}.java")
+                val merged = File(projectDir, "qualifier/$relative/${cls.className}.java")
                 merged.parentFile.mkdirs()
                 merged.writeText(mergeJavaStubAnnotations.trimIndent())
                 arrayOf(ARG_MERGE_QUALIFIER_ANNOTATIONS, merged.path)
@@ -784,7 +806,7 @@ abstract class DriverTest :
                 mergeInclusionAnnotations
                     .flatMapIndexed { i, testFile ->
                         val suffix = if (i == 0) "" else i.toString()
-                        val targetDir = File(project, "inclusion$suffix")
+                        val targetDir = File(projectDir, "inclusion$suffix")
                         targetDir.mkdirs()
                         testFile.createFile(targetDir)
                         listOf(ARG_MERGE_INCLUSION_ANNOTATIONS, targetDir.path)
@@ -799,7 +821,7 @@ abstract class DriverTest :
                 if (apiLint.isBlank()) {
                     arrayOf(ARG_API_LINT)
                 } else {
-                    val file = File(project, "prev-api-lint.txt")
+                    val file = File(projectDir, "prev-api-lint.txt")
                     file.writeSignatureText(apiLint)
                     arrayOf(ARG_API_LINT, ARG_API_LINT_PREVIOUS_API, file.path)
                 }
@@ -809,7 +831,7 @@ abstract class DriverTest :
 
         val manifestFileArgs =
             if (manifest != null) {
-                val file = File(project, "manifest.xml")
+                val file = File(projectDir, "manifest.xml")
                 file.writeText(manifest.trimIndent())
                 arrayOf(ARG_MANIFEST, file.path)
             } else {
@@ -818,7 +840,7 @@ abstract class DriverTest :
 
         val migrateNullsArguments =
             migrateNullsApiList.contentOrPathListToArgsArray(
-                project,
+                projectDir,
                 "stable-api.txt",
                 ARG_MIGRATE_NULLNESS
             )
@@ -846,7 +868,7 @@ abstract class DriverTest :
         var proguardFile: File? = null
         val proguardKeepArguments =
             if (proguard != null) {
-                proguardFile = File(project, "proguard.cfg")
+                proguardFile = File(projectDir, "proguard.cfg")
                 arrayOf(ARG_PROGUARD, proguardFile.path)
             } else {
                 emptyArray()
@@ -858,7 +880,7 @@ abstract class DriverTest :
                         ARG_API_SURFACE,
                         apiSurface.surface,
                         ARG_CONFIG_FILE,
-                        apiSurface.configFile.createFile(project).path,
+                        apiSurface.configFile.createFile(projectDir).path,
                     )
                     .toTypedArray()
             } else {
@@ -937,7 +959,7 @@ abstract class DriverTest :
         var stubsDir: File? = null
         val stubsArgs =
             if (expectedStubFiles.isNotEmpty() || stubPaths != null || checkCompilation) {
-                stubsDir = getOrCreateFolder("stubs")
+                stubsDir = getOrCreateFolder("stubs", testLabel = "STUBS")
                 if (docStubs) {
                     arrayOf(ARG_DOC_STUBS, stubsDir.path)
                 } else {
@@ -955,7 +977,11 @@ abstract class DriverTest :
                     .apply { isAccessible = true }
                     .invoke(null)
                 val applyApiLevelsXmlFile =
-                    useExistingFileOrCreateNewFile(project, applyApiLevelsXml, "api-versions.xml") {
+                    useExistingFileOrCreateNewFile(
+                        projectDir,
+                        applyApiLevelsXml,
+                        "api-versions.xml"
+                    ) {
                         it.trimIndent()
                     }
                 arrayOf(ARG_APPLY_API_LEVELS, applyApiLevelsXmlFile.path)
@@ -1003,7 +1029,7 @@ abstract class DriverTest :
                 sdkFeatures != null ||
                 sdkWidgets != null
         ) {
-            val dir = File(project, "sdk-files")
+            val dir = File(projectDir, "sdk-files")
             sdkFilesArgs = arrayOf(ARG_SDK_VALUES, dir.path)
             sdkFilesDir = dir
         } else {
@@ -1076,7 +1102,7 @@ abstract class DriverTest :
             if (multiplatformSignatureSource.isNotEmpty()) {
                 // Create each multiplatform signature file in a new subdirectory.
                 val multiplatformSignatureSourceDirectory =
-                    File(project, "multiplatform-signature-source")
+                    File(projectDir, "multiplatform-signature-source")
                 for (file in multiplatformSignatureSource) {
                     file.createFile(multiplatformSignatureSourceDirectory)
                 }
@@ -1100,7 +1126,7 @@ abstract class DriverTest :
         val multiplatformCompatibilityArgs =
             if (multiplatformCompatibilityApi != null) {
                 multiplatformCompatibilityApiDirectory =
-                    getOrCreateFolder("multiplatform-compatibility-api")
+                    getOrCreateFolder("multiplatform-compatibility-api", "MULTIPLATFORM-API-DIR")
                 for (file in multiplatformCompatibilityApi) {
                     file.createFile(multiplatformCompatibilityApiDirectory)
                 }
@@ -1115,7 +1141,7 @@ abstract class DriverTest :
         val traceFile: File?
         val tracingArguments =
             if (enableTracing) {
-                traceFile = File(project, "trace.perfetto-trace")
+                traceFile = File(projectDir, "trace.perfetto-trace")
                 arrayOf(ARG_TRACE_FILE, traceFile.path)
             } else {
                 traceFile = null
@@ -1123,7 +1149,7 @@ abstract class DriverTest :
             }
 
         // Run optional additional setup steps on the project directory
-        projectSetup?.invoke(project)
+        projectSetup?.invoke(projectDir)
 
         val sourceArgs =
             if (skipSourceArgs) {
@@ -1159,8 +1185,8 @@ abstract class DriverTest :
                 *javaStubAnnotationsArgs,
                 *inclusionAnnotationsArgs,
                 *migrateNullsArguments,
-                *releasedApiCheck.arguments(project),
-                *releasedRemovedApiCheck.arguments(project),
+                *releasedApiCheck.arguments(projectDir),
+                *releasedRemovedApiCheck.arguments(projectDir),
                 *proguardKeepArguments,
                 *manifestFileArgs,
                 *applyApiLevelsXmlArgs,
@@ -1384,7 +1410,7 @@ abstract class DriverTest :
             val checks = compilationChecks ?: listOf(CompilationCheck(label = "default"))
             for (check in checks) {
                 check.compileStubs(
-                    project,
+                    projectDir,
                     stubsDir,
                 )
             }
@@ -1652,7 +1678,11 @@ abstract class DriverTest :
             // Get a folder in which the additionalFiles, if any, will be created. Delete it and its
             // contents and then recreate it to ensure that it is empty so that multiple instances
             // of CompilationCheck do not collide.
-            val additionalDir = getOrCreateFolder("additional-compilation-files")
+            val additionalDir =
+                getOrCreateFolder(
+                    "additional-compilation-files",
+                    testLabel = "ADDITIONAL",
+                )
             additionalDir.deleteRecursively()
             additionalDir.mkdirs()
 
@@ -1683,14 +1713,7 @@ abstract class DriverTest :
                 }
             } catch (e: JavacCompilationError) {
                 // Process the output to remove any test specific paths.
-                val output =
-                    replaceFileWithSymbol(
-                        e.output.trim(),
-                        mapOf(
-                            stubsDir to "STUBS",
-                            additionalDir to "ADDITIONAL",
-                        ),
-                    )
+                val output = removeTestSpecificDirectories(e.output.trim())
                 assertEquals("$label compilation failure", expectedFailure.trimIndent(), output)
             } finally {
                 // Delete the additional directory.
@@ -1879,6 +1902,9 @@ private fun restrictedForEnvironmentClass(packageName: String): TestFile =
             public @interface RestrictedForEnvironment {
               @Environment String[] environments();
               int from();
+              /**
+               * @hide Explicitly hide this to work around bug/300211291 in Metalava
+               */
               String ENVIRONMENT_SDK_RUNTIME = "SDK Runtime";
               /** @hide */
               @StringDef(prefix = "ENVIRONMENT_", value = {

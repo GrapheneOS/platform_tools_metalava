@@ -37,12 +37,11 @@ import com.android.tools.metalava.model.testing.inheritedSupportedInputFormats
 import com.android.tools.metalava.model.testing.testTypeString
 import com.android.tools.metalava.reporter.Issues.Issue
 import com.android.tools.metalava.reporter.RecordingReporter
-import com.android.tools.metalava.testing.TemporaryFolderOwner
+import com.android.tools.metalava.testing.BaseTemporaryFolderOwner
 import java.io.File
 import javax.annotation.CheckReturnValue
 import kotlin.test.assertEquals
 import org.junit.Rule
-import org.junit.rules.TemporaryFolder
 import org.junit.rules.TestRule
 import org.junit.runner.Description
 import org.junit.runner.RunWith
@@ -63,9 +62,9 @@ import org.junit.runners.model.Statement
  * into the same project and run tests against them all at the same time.
  */
 @RunWith(ModelTestSuiteRunner::class)
-abstract class BaseModelTest() :
+abstract class BaseModelTest :
     CodebaseCreatorConfigAware<ModelSuiteRunner>,
-    TemporaryFolderOwner,
+    BaseTemporaryFolderOwner(),
     Assertions,
     InputSetFactory {
 
@@ -107,8 +106,6 @@ abstract class BaseModelTest() :
      */
     protected val inputFormat
         get() = codebaseCreatorConfig.inputFormat!!
-
-    @get:Rule override val temporaryFolder = TemporaryFolder()
 
     /**
      * A rule that checks to make sure that the [SupportedInputFormats] annotation that applies to a
@@ -162,9 +159,6 @@ abstract class BaseModelTest() :
         /** The [InputSet] from which [codebase] was created. */
         val inputSet: InputSet
 
-        /** Replace any test run specific directories in [string] with a placeholder string. */
-        fun removeTestSpecificDirectories(string: String): String
-
         /**
          * Remove any reported issues and returns them with any test specific directories replaced
          * with fixed symbols.
@@ -186,14 +180,10 @@ abstract class BaseModelTest() :
         override val optionalCodebase: Codebase?,
         override val optionalMultiplatformCodebase: MultiplatformCodebase?,
         override val inputSet: InputSet,
-        private val fileToSymbol: Map<File, String>,
         private val recordingReporter: RecordingReporter,
     ) : CodebaseContext {
 
         override val inputFormat = inputSet.inputFormat
-
-        override fun removeTestSpecificDirectories(string: String) =
-            replaceFileWithSymbol(string, fileToSymbol)
 
         override fun removeReportedIssues() =
             removeTestSpecificDirectories(recordingReporter.removeIssues())
@@ -312,10 +302,11 @@ abstract class BaseModelTest() :
             )
         }
         for (inputSet in applicableInputSets) {
-            val mainSourceDir = sourceDir(inputSet)
+            val mainSourceDir = mainSourceDir(inputSet)
             val projectDescriptionFile = projectDescription?.createFile(mainSourceDir.dir)
 
-            val additionalSourceDir = inputSet.additionalTestFiles?.let { sourceDir(it) }
+            val additionalSourceDir =
+                inputSet.additionalTestFiles?.let { sourceDir(it, "ADDITIONAL_SRC") }
 
             val recordingReporter = testFixture.recordingReporter
 
@@ -336,12 +327,6 @@ abstract class BaseModelTest() :
                             codebase,
                             multiplatformCodebase,
                             inputSet,
-                            buildMap {
-                                this[mainSourceDir.dir] = "MAIN_SRC"
-                                additionalSourceDir?.dir?.let { dir ->
-                                    this[dir] = "ADDITIONAL_SRC"
-                                }
-                            },
                             recordingReporter,
                         )
                     context.test()
@@ -356,12 +341,14 @@ abstract class BaseModelTest() :
         }
     }
 
-    private fun sourceDir(inputSet: InputSet): ModelSuiteRunner.SourceDir {
-        return sourceDir(inputSet.testFiles)
-    }
+    private fun mainSourceDir(inputSet: InputSet) =
+        sourceDir(inputSet.testFiles, testLabel = "MAIN_SRC")
 
-    private fun sourceDir(testFiles: List<TestFile>): ModelSuiteRunner.SourceDir {
-        val tempDir = temporaryFolder.newFolder()
+    private fun sourceDir(
+        testFiles: List<TestFile>,
+        testLabel: String,
+    ): ModelSuiteRunner.SourceDir {
+        val tempDir = temporaryFolder.newFolderWithTestLabel(testLabel)
         return ModelSuiteRunner.SourceDir(dir = tempDir, contents = testFiles)
     }
 

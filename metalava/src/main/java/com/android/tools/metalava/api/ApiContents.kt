@@ -22,6 +22,7 @@ import com.android.tools.metalava.model.ClassItem
 import com.android.tools.metalava.model.ClassOrigin
 import com.android.tools.metalava.model.ClassTypeItem
 import com.android.tools.metalava.model.Codebase
+import com.android.tools.metalava.model.FieldItem
 import com.android.tools.metalava.model.Item
 import com.android.tools.metalava.model.SelectableItem
 import com.android.tools.metalava.model.TargetLanguageSet
@@ -63,13 +64,36 @@ internal class ApiContents(
      */
     // TODO: Switch to visitor iteration
     private fun computeTransitiveClosure(): Set<ClassItem> {
-        // If a class is public or protected, not hidden, not imported and marked as included,
-        // then we can't strip it
+        // Create a list containing all top level classes to avoid a ConcurrentModificationException
+        // when visiting.
         val allTopLevelClasses = codebase.getPackages().allTopLevelClasses().toList()
-        allTopLevelClasses
-            .filter { it.isApiCandidate() && it.emit && !it.hidden() }
-            .forEach { checkClassReferences(it, it, "self") }
+
+        // Iterate over the list of classes.
+        for (classItem in allTopLevelClasses) {
+            // If a class is not public or protected, hidden, or not marked for emitting then it
+            // not part of the API.
+            if (!classItem.isApiCandidate() || !classItem.emit || classItem.hidden()) continue
+
+            // Check the class reference.
+            checkClassReferences(classItem)
+        }
+
+        // Return the set of classes that were found.
         return notStrippable
+    }
+
+    /**
+     * Check [cls]'s references to other [ClassItem]s.
+     *
+     * This is called both for top-level classes and nested classes.
+     */
+    private fun checkClassReferences(cls: ClassItem) {
+        val containingClass = cls.containingClass()
+        if (containingClass == null) {
+            checkClassReferences(cls, cls, "self")
+        } else {
+            checkClassReferences(cls, containingClass, "as nested class")
+        }
     }
 
     /** Check [cl]'s references to other [ClassItem]s. */
@@ -112,10 +136,7 @@ internal class ApiContents(
 
         // Check field types.
         for (field in cl.fields()) {
-            if (!filter.test(field)) {
-                continue
-            }
-            checkTypeReferences(field.type(), field, "in field type")
+            checkFieldReferences(field)
         }
 
         // Check method references.
@@ -125,9 +146,11 @@ internal class ApiContents(
         checkCallableItemReferences(cl.constructors())
 
         // Check nested class references.
-        cl.nestedClasses()
-            .filter { it.isApiCandidate() }
-            .forEach { checkClassReferences(it, cl, "as nested class") }
+        for (nestedClassItem in cl.nestedClasses()) {
+            if (!nestedClassItem.isApiCandidate()) continue
+
+            checkClassReferences(nestedClassItem)
+        }
 
         // Check super type references.
         // TODO: Consider using val superClass = cl.filteredSuperclass(filter)
@@ -175,23 +198,40 @@ internal class ApiContents(
         }
     }
 
+    /** Check all the references from [field] to [ClassItem]s. */
+    private fun checkFieldReferences(field: FieldItem) {
+        if (!filter.test(field)) {
+            return
+        }
+        checkTypeReferences(field.type(), field, "in field type")
+    }
+
     /** Check all the references from [callables] to [ClassItem]s. */
     private fun checkCallableItemReferences(callables: List<CallableItem>) {
         // for each callable, blow open the parameters, throws and return types. also blow open
         // their generics
         for (callable in callables) {
-            if (!filter.test(callable)) {
-                continue
-            }
-            checkTypeParameterListReferences(callable.typeParameterList, callable)
-            for (parameter in callable.parameters()) {
-                checkTypeReferences(parameter.type(), parameter, "in parameter type")
-            }
-            for (thrown in callable.throwsTypes()) {
-                if (thrown is VariableTypeItem) continue
-                val classItem = thrown.asErasedClass(codebase) ?: continue
-                checkClassReferences(classItem, callable, "as exception")
-            }
+            checkCallableItemReferences(callable)
+        }
+    }
+
+    /** Check all the references from [callable] to [ClassItem]s. */
+    private fun checkCallableItemReferences(callable: CallableItem) {
+        if (!filter.test(callable)) {
+            return
+        }
+        checkTypeParameterListReferences(callable.typeParameterList, callable)
+        for (parameter in callable.parameters()) {
+            checkTypeReferences(parameter.type(), parameter, "in parameter type")
+        }
+        for (thrown in callable.throwsTypes()) {
+            if (thrown is VariableTypeItem) continue
+            val classItem = thrown.asErasedClass(codebase) ?: continue
+            checkClassReferences(classItem, callable, "as exception")
+        }
+        // Constructor return types are the containing class which has already been checked so there
+        // is no point in checking that.
+        if (!callable.isConstructor()) {
             checkTypeReferences(callable.returnType(), callable, "in return type")
         }
     }
