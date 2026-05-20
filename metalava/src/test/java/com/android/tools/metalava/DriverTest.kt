@@ -88,6 +88,7 @@ import com.android.tools.metalava.testing.KnownSourceFiles
 import com.android.tools.metalava.testing.createFiles
 import com.android.tools.metalava.testing.findKotlinStdlibPaths
 import com.android.tools.metalava.testing.getAndroidJar
+import com.android.tools.metalava.testing.xml
 import com.android.utils.SdkUtils
 import com.google.common.io.Closeables
 import com.intellij.openapi.util.Disposer
@@ -464,8 +465,6 @@ abstract class DriverTest :
         @Language("Proguard") proguard: String? = null,
         /** Show annotations (--show-annotation arguments) */
         showAnnotations: Array<String> = emptyArray(),
-        /** "Show for stub purposes" API annotation ([ARG_SHOW_FOR_STUB_PURPOSES_ANNOTATION]) */
-        showForStubPurposesAnnotations: Array<String> = emptyArray(),
         /** Hide annotations (--hide-annotation arguments) */
         hideAnnotations: Array<String> = emptyArray(),
         /** API Compatibility important annotations (--api-compat-annotation) */
@@ -912,18 +911,6 @@ abstract class DriverTest :
                 emptyArray()
             }
 
-        val showForStubPurposesAnnotationArguments =
-            if (showForStubPurposesAnnotations.isNotEmpty()) {
-                val args = mutableListOf<String>()
-                for (annotation in showForStubPurposesAnnotations) {
-                    args.add(ARG_SHOW_FOR_STUB_PURPOSES_ANNOTATION)
-                    args.add(annotation)
-                }
-                args.toTypedArray()
-            } else {
-                emptyArray()
-            }
-
         val suppressCompatMetaAnnotationArguments =
             if (suppressCompatibilityMetaAnnotations.isNotEmpty()) {
                 val args = mutableListOf<String>()
@@ -1198,7 +1185,6 @@ abstract class DriverTest :
                 *showAnnotationArguments,
                 *hideAnnotationArguments,
                 *suppressCompatMetaAnnotationArguments,
-                *showForStubPurposesAnnotationArguments,
                 *showUnannotatedArgs,
                 *sdkFilesArgs,
                 *importedPackageArgs.toTypedArray(),
@@ -2190,13 +2176,17 @@ val TYPE_USE_FORMAT =
  *
  * @param surface the name of the surface, adding as [ARG_API_SURFACE].
  * @param configFile the config file that will define [surface].
- * @param commandLineOptions the command line options that are equivalent to [surface].
+ * @param optionalCommandLineOptions the command line options that are equivalent to [surface].
  */
 data class KnownApiSurface(
     val surface: String,
     val configFile: TestFile,
-    val commandLineOptions: List<String> = emptyList(),
+    val optionalCommandLineOptions: List<String>? = null,
 ) {
+    val commandLineOptions: List<String>
+        get() =
+            optionalCommandLineOptions ?: error("$surface does not provide command line options")
+
     companion object {
         /** The public API as used by Android. */
         val PUBLIC =
@@ -2224,10 +2214,30 @@ data class KnownApiSurface(
             KnownApiSurface(
                 "system-with-public",
                 KnownConfigFiles.configSystemWithPublicSurface,
-                listOf(
-                    ARG_SHOW_UNANNOTATED,
-                    ARG_SHOW_ANNOTATION,
-                    "android.annotation.SystemApi(client=android.annotation.SystemApi.Client.PRIVILEGED_APPS)",
+            )
+
+        /** The system API with non-recursive annotation. */
+        val NON_RECURSIVE_SYSTEM =
+            KnownApiSurface(
+                "system",
+                xml(
+                    "non-recursive-system.xml",
+                    """
+                        <config xmlns="http://www.google.com/tools/metalava/config"
+                            xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+                            xsi:schemaLocation="http://www.google.com/tools/metalava/config ../../../../../resources/schemas/config.xsd">
+                            <api-surfaces>
+                                <api-surface name="public">
+                                    <selection-criteria unannotated="show"/>
+                                </api-surface>
+                                <api-surface name="system" extends="public">
+                                    <selection-criteria>
+                                        <annotation-rule pattern="android.annotation.SystemApi(client=android.annotation.SystemApi.Client.PRIVILEGED_APPS)" recursive='false'/>
+                                    </selection-criteria>
+                                </api-surface>
+                            </api-surfaces>
+                        </config>
+                    """
                 ),
             )
 
@@ -2236,12 +2246,6 @@ data class KnownApiSurface(
             KnownApiSurface(
                 "module-lib",
                 KnownConfigFiles.configKnownTestSurfaces,
-                listOf(
-                    ARG_SHOW_FOR_STUB_PURPOSES_ANNOTATION,
-                    "android.annotation.SystemApi(client=android.annotation.SystemApi.Client.PRIVILEGED_APPS)",
-                    ARG_SHOW_ANNOTATION,
-                    "android.annotation.SystemApi(client=android.annotation.SystemApi.Client.MODULE_LIBRARIES)",
-                ),
             )
 
         /** The test API as used by Android. */
@@ -2249,12 +2253,6 @@ data class KnownApiSurface(
             KnownApiSurface(
                 "test",
                 KnownConfigFiles.configKnownTestSurfaces,
-                listOf(
-                    ARG_SHOW_FOR_STUB_PURPOSES_ANNOTATION,
-                    "android.annotation.SystemApi(client=android.annotation.SystemApi.Client.PRIVILEGED_APPS)",
-                    ARG_SHOW_ANNOTATION,
-                    "android.annotation.TestApi",
-                ),
             )
     }
 }
