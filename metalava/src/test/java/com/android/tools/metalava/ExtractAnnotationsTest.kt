@@ -867,4 +867,49 @@ class ExtractAnnotationsTest : DriverTest() {
                 ),
         )
     }
+
+    @Test
+    fun `Extract int def with single value`() {
+        check(
+            sourceFiles =
+                arrayOf(
+                    java(
+                        """
+                            package test.pkg;
+
+                            import android.annotation.IntDef;
+
+                            import java.lang.annotation.Retention;
+                            import java.lang.annotation.RetentionPolicy;
+
+                            public class IntDefTest {
+                                @IntDef(SINGLE_VALUE)
+                                @Retention(RetentionPolicy.SOURCE)
+                                private @interface SingleAllowableValue {}
+
+                                public static final int SINGLE_VALUE = 0;
+
+                                public void setValue(@SingleAllowableValue int value) {
+                                }
+                            }
+                        """
+                    ),
+                    intDefAnnotationSource,
+                ),
+            extractAnnotations =
+                mapOf(
+                    "test.pkg" to
+                        """
+                            <?xml version="1.0" encoding="UTF-8"?>
+                            <root>
+                              <item name="test.pkg.IntDefTest void setValue(int) 0">
+                                <annotation name="androidx.annotation.IntDef">
+                                  <val name="value" val="{test.pkg.IntDefTest.SINGLE_VALUE}" />
+                                </annotation>
+                              </item>
+                            </root>
+                        """,
+                ),
+        )
+    }
 }
