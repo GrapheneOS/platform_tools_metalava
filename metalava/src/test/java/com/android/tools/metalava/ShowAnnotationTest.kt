@@ -17,10 +17,10 @@
 package com.android.tools.metalava
 
 import com.android.tools.lint.checks.infrastructure.TestFiles.base64gzip
-import com.android.tools.metalava.cli.common.ARG_HIDE
 import com.android.tools.metalava.model.provider.Capability
 import com.android.tools.metalava.model.testing.RequiresCapabilities
 import com.android.tools.metalava.model.text.FileFormat
+import com.android.tools.metalava.reporter.Issues
 import com.android.tools.metalava.testing.java
 import com.android.tools.metalava.testing.kotlin
 import com.android.tools.metalava.testing.xml
@@ -62,7 +62,6 @@ class ShowAnnotationTest : DriverTest() {
                     }
                 """
                     ),
-                    systemApiSource,
                 ),
             expectedApiSignature =
                 """
@@ -110,7 +109,6 @@ class ShowAnnotationTest : DriverTest() {
                     }
                 """
                     ),
-                    systemApiSource,
                 ),
             expectedApiSignature =
                 """
@@ -165,7 +163,6 @@ class ShowAnnotationTest : DriverTest() {
                     }
                     """
                     ),
-                    testApiSource,
                 ),
             expectedApiSignature =
                 """
@@ -252,8 +249,9 @@ class ShowAnnotationTest : DriverTest() {
     }
 
     @Test
-    fun `No UnhiddenSystemApi warning for --show-single-annotations`() {
+    fun `No UnhiddenSystemApi warning for non-recursive show annotation`() {
         check(
+            apiSurface = KnownApiSurface.NON_RECURSIVE_SYSTEM,
             expectedIssues = "",
             sourceFiles =
                 arrayOf(
@@ -288,12 +286,6 @@ class ShowAnnotationTest : DriverTest() {
                     }
                 """
                     ),
-                    systemApiSource,
-                ),
-            extraArguments =
-                arrayOf(
-                    ARG_SHOW_SINGLE_ANNOTATION,
-                    "android.annotation.SystemApi",
                 ),
             expectedApiSignature =
                 """
@@ -705,13 +697,9 @@ class ShowAnnotationTest : DriverTest() {
                     )
                 ),
             extraArguments =
-                arrayOf(
-                    ARG_SHOW_ANNOTATION,
-                    "kotlin.PublishedApi",
-                    ARG_HIDE,
-                    "UnhiddenSystemApi",
-                    ARG_SHOW_UNANNOTATED
-                ),
+                hiddenIssues(
+                    Issues.UNHIDDEN_SYSTEM_API,
+                ) + arrayOf(ARG_SHOW_ANNOTATION, "kotlin.PublishedApi", ARG_SHOW_UNANNOTATED),
             expectedApiSignature =
                 """
                 package test.pkg {
@@ -899,6 +887,15 @@ class ShowAnnotationTest : DriverTest() {
                     systemApiSource,
                     testApiSource,
                 ),
+            extraArguments =
+                errorIssues(
+                    Issues.OVERLAPPING_API_SURFACES,
+                ),
+            expectedIssues =
+                """
+                    src/test/pkg/Foo.java:9: error: Remove @android.annotation.TestApi from method test.pkg.Foo.method1() as it is superseded by @android.annotation.SystemApi [OverlappingApiSurfaces]
+                    src/test/pkg/Foo.java:15: error: Remove @android.annotation.TestApi from method test.pkg.Foo.method2() as it is superseded by @android.annotation.SystemApi [OverlappingApiSurfaces]
+                """,
             expectedApiSignature =
                 """
                 package test.pkg {
