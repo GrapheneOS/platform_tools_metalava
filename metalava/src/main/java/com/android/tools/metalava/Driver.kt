@@ -369,7 +369,6 @@ class Driver(
                 CodebaseFragment.create(codebase) { delegatedVisitor ->
                     FilteringApiVisitor(
                         delegatedVisitor,
-                        inlineInheritedFields = true,
                         apiFilters = apiFilters,
                         preFiltered = codebase.preFiltered,
                     )
@@ -451,11 +450,12 @@ class Driver(
     /** write api signature to files specified by option flags (e.g. current.txt) */
     private fun createApiSignatureFilesFromOptions(codebase: Codebase) {
         val fileFormat = signatureFormatOptions.fileFormat
+
         val codebaseFragment =
             createSignatureFileFragment(
                 codebase,
                 fileFormat = fileFormat,
-                apiType = ApiType.PUBLIC_API,
+                apiFilters = ApiType.PUBLIC_API.getApiFilters(apiPredicateConfig),
                 preFiltered = codebase.preFiltered,
             )
 
@@ -484,7 +484,7 @@ class Driver(
                 createSignatureFileFragment(
                     codebase,
                     fileFormat = fileFormat,
-                    apiType = ApiType.REMOVED,
+                    apiFilters = ApiType.REMOVED.getApiFilters(apiPredicateConfig),
                     preFiltered = false,
                 )
 
@@ -507,17 +507,16 @@ class Driver(
     private fun createSignatureFileFragment(
         codebase: Codebase,
         fileFormat: FileFormat,
-        apiType: ApiType,
+        apiFilters: ApiFilters,
         preFiltered: Boolean,
     ): CodebaseFragment {
         var codebaseFragment =
             createCodebaseFragmentForSignatureFile(
                 codebase,
                 fileFormat = fileFormat,
-                apiType = apiType,
+                apiFilters = apiFilters,
                 preFiltered = preFiltered,
                 showUnannotated = apiSelectionOptions.showUnannotated,
-                apiPredicateConfig = apiPredicateConfig,
             )
 
         // If reverting some changes then create a snapshot that combines the items from the sources
@@ -679,7 +678,7 @@ class Driver(
                     createSignatureFileFragment(
                         sourceSetCodebase,
                         fileFormat = format,
-                        apiType = ApiType.PUBLIC_API,
+                        apiFilters = ApiType.PUBLIC_API.getApiFilters(apiPredicateConfig),
                         preFiltered = sourceSetCodebase.preFiltered,
                     )
                 },
@@ -814,7 +813,6 @@ class Driver(
             when (apiType) {
                 ApiType.PUBLIC_API -> signatureFileOptions.apiFile
                 ApiType.REMOVED -> signatureFileOptions.removedApiFile
-                else -> error("unsupported $apiType")
             }
 
         // Fast path: if we've already generated a signature file, and it's identical to the
