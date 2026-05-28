@@ -556,21 +556,21 @@ interface ClassItem :
      * Return superclass matching the given predicate. When a superclass doesn't match, we'll keep
      * crawling up the tree until we find someone who matches.
      */
-    fun filteredSuperclass(predicate: FilterPredicate): ClassItem? {
+    fun filteredSuperclass(predicate: FilterPredicate?): ClassItem? {
         val superClass = superClass() ?: return null
-        return if (predicate.test(superClass)) {
+        return if (predicate.testOrTrue(superClass)) {
             superClass
         } else {
             superClass.filteredSuperclass(predicate)
         }
     }
 
-    fun filteredSuperClassType(predicate: FilterPredicate): ClassTypeItem? {
+    fun filteredSuperClassType(predicate: FilterPredicate?): ClassTypeItem? {
         var superClassType: ClassTypeItem? = superClassType() ?: return null
         var prev: ClassItem? = null
         while (superClassType != null) {
             val superClass = superClassType.resolveClass(codebase) ?: return null
-            if (predicate.test(superClass)) {
+            if (predicate.testOrTrue(superClass)) {
                 if (prev == null || superClass == superClass()) {
                     // Direct reference; no need to map type variables
                     return superClassType
@@ -595,14 +595,16 @@ interface ClassItem :
      * matching method in an ancestor class.
      */
     fun filteredMethods(
-        predicate: FilterPredicate,
+        predicate: FilterPredicate?,
         includeSuperClassMethods: Boolean = false
     ): Collection<MethodItem> {
+        if (predicate == null && !includeSuperClassMethods) return methods()
+
         val methods = LinkedHashSet<MethodItem>()
         for (method in methods()) {
-            if (predicate.test(method) || method.findPredicateSuperMethod(predicate) != null) {
-                // val duplicated = method.duplicate(this)
-                // methods.add(duplicated)
+            if (
+                predicate.testOrTrue(method) || method.findPredicateSuperMethod(predicate) != null
+            ) {
                 methods.remove(method)
                 methods.add(method)
             }
@@ -615,110 +617,27 @@ interface ClassItem :
         return methods
     }
 
-    /** Returns the constructors that match the given predicate */
-    fun filteredConstructors(predicate: FilterPredicate): Sequence<ConstructorItem> {
-        return constructors().asSequence().filter { predicate.test(it) }
-    }
-
-    /** Return true if this is a public constant. */
-    private fun FieldItem.isPublicConstant() =
-        modifiers.isStatic() && modifiers.isFinal() && modifiers.isPublic()
-
     /**
-     * Inherit fields from [superTypeItem] that fail [predicate] but pass when they are duplicated
-     * into this [ClassItem].
+     * Apply [predicate] to filter this [Sequence].
      *
-     * Add those fields to this [MutableSet].
+     * If [predicate] is `null` then this method just returns this [Sequence], otherwise it passes
+     * [predicate] to [Sequence.filter].
      */
-    private fun MutableSet<FieldItem>.addInheritedFieldsFrom(
-        superTypeItem: ClassItem,
-        predicate: FilterPredicate,
-    ) {
-        // Do not inherit fields from classes that are in the API.
-        if (predicate.test(superTypeItem)) return
+    private fun <T : SelectableItem> Sequence<T>.selectableItemFilter(predicate: FilterPredicate?) =
+        if (predicate == null) this else filter { predicate.test(it) }
 
-        // Include constants from hidden super type.
-        for (field in superTypeItem.fields()) {
-            // If the field is a public constant and not hidden then try and inherit it into this
-            // class.
-            if (field.isPublicConstant() && !field.originallyHidden) {
-                // Create a duplicate of the field in this class.
-                val duplicate = field.duplicate(this@ClassItem)
-
-                // Only add it if it is going to be part of the API.
-                if (predicate.test(duplicate)) {
-                    add(duplicate)
-                }
-            }
-        }
-    }
+    /** Returns the constructors that match the given predicate */
+    fun filteredConstructors(predicate: FilterPredicate?) =
+        constructors().asSequence().selectableItemFilter(predicate)
 
     /**
      * Return fields matching the given predicate. Also clones fields from ancestors that would
      * match had they been defined in this class.
      */
-    fun filteredFields(
-        predicate: FilterPredicate,
-        inlineInheritedFields: Boolean
-    ): List<FieldItem> {
-        val fields = mutableSetOf<FieldItem>()
+    fun filteredFields(predicate: FilterPredicate?) =
+        fields().asSequence().selectableItemFilter(predicate)
 
-        // Add this class's fields first as they have the highest priority.
-        for (field in fields()) {
-            if (predicate.test(field)) {
-                fields.add(field)
-            }
-        }
-        // Only inherit fields into this class under the following conditions.
-        if (
-            // It was requested by the caller.
-            inlineInheritedFields &&
-                // It was not disabled when the Codebase was created.
-                codebase.config.honorInlineInheritedFieldsInFilteredFields &&
-                // This is a class, i.e. not an interface.
-                isClass() &&
-                // This is part of the API, either in the target surface or a surface that it
-                // extends.
-                predicate.test(this)
-        ) {
-            // Then add the super class's fields as they take priority over interfaces.
-            superClass()?.let { superClass ->
-                fields.addInheritedFieldsFrom(
-                    superClass,
-                    predicate,
-                )
-            }
-
-            // Finally, add fields from the interfaces.
-            for (clazz in allInterfaces()) {
-                // If this class is an interface then it will be included in allInterfaces(). If it
-                // is a class then it will not be included. Either way, this class' fields will be
-                // handled above so there is no point in processing the fields here.
-                if (clazz == this) {
-                    continue
-                }
-
-                // Despite its name allInterfaces can return super classes too but the super class's
-                // fields have been handled above so ignore them here.
-                if (!clazz.isInterface()) {
-                    continue
-                }
-
-                fields.addInheritedFieldsFrom(
-                    clazz,
-                    predicate,
-                )
-            }
-        }
-        if (fields.isEmpty()) {
-            return emptyList()
-        }
-        val list = fields.toMutableList()
-        list.sortWith(FieldItem.comparator)
-        return list
-    }
-
-    fun filteredInterfaceTypes(predicate: FilterPredicate) =
+    fun filteredInterfaceTypes(predicate: FilterPredicate?) =
         filteredInterfaceTypes(
             predicate,
             LinkedHashSet(),
@@ -737,41 +656,28 @@ interface ClassItem :
         )
 
     private fun filteredInterfaceTypes(
-        predicate: FilterPredicate,
+        predicate: FilterPredicate?,
         types: LinkedHashSet<ClassTypeItem>,
         includeSelf: Boolean,
         includeParents: Boolean,
         target: ClassItem
     ): Set<ClassTypeItem> {
-        val superClassType = superClassType()
-        if (superClassType != null) {
-            val superClass = superClassType.resolveClass(codebase)
-            if (superClass != null) {
+        if (predicate != null) {
+            superClass()?.let { superClass ->
                 if (!predicate.test(superClass)) {
                     superClass.filteredInterfaceTypes(
                         predicate,
                         types,
                         true,
                         includeParents,
-                        target
+                        target,
                     )
-                } else if (includeSelf && superClass.isInterface()) {
-                    types.add(superClassType)
-                    if (includeParents) {
-                        superClass.filteredInterfaceTypes(
-                            predicate,
-                            types,
-                            true,
-                            includeParents,
-                            target
-                        )
-                    }
                 }
             }
         }
         for (type in interfaceTypes()) {
             val cls = type.resolveClass(codebase) ?: continue
-            if (predicate.test(cls)) {
+            if (predicate.testOrTrue(cls)) {
                 if (hasTypeVariables() && type.hasTypeArguments()) {
                     val replacementMap = target.mapTypeVariables(this)
                     if (replacementMap.isNotEmpty()) {

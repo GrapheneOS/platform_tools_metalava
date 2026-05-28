@@ -50,7 +50,6 @@ import com.android.tools.metalava.model.typeUseAnnotationFilter
  */
 class FilteringApiVisitor(
     val delegate: DelegatedVisitor,
-    inlineInheritedFields: Boolean = true,
     /**
      * Optional lambda for sorting the filtered, list of interface types from a [ClassItem].
      *
@@ -74,8 +73,7 @@ class FilteringApiVisitor(
      * This is mutually exclusive with [interfaceListSorter].
      */
     private val interfaceListComparator: Comparator<TypeItem>? = null,
-    apiFilters: ApiFilters,
-    private val preFiltered: Boolean,
+    apiFilters: ApiFilters?,
     private val filterSuperClassType: Boolean = true,
     showUnannotated: Boolean = true,
     private val ignoreEmit: Boolean = false,
@@ -86,18 +84,20 @@ class FilteringApiVisitor(
         // Only `SelectableItem`s can be filtered separately, i.e. `ParameterItem`s will be included
         // if and only if their containing method is included.
         visitParameterItems = false,
-        inlineInheritedFields = inlineInheritedFields,
-        apiFilters = apiFilters,
+        apiFilters = apiFilters ?: ApiFilters.ALL,
         showUnannotated = showUnannotated,
         targetLanguages = targetLanguages,
     ),
     ItemVisitor {
 
+    /** If no [apiFilters] have been provided then it has already been filtered. */
+    private val preFiltered = apiFilters == null
+
     /**
      * A [TypeTransformer] that will remove any type annotations for which [filterReference] returns
      * false when called against the annotation's [ClassItem].
      */
-    private val typeAnnotationFilter = typeUseAnnotationFilter(filterReference)
+    private val typeAnnotationFilter = filterReference.typeUseAnnotationFilter()
 
     override fun visitCodebase(codebase: Codebase) {
         // This does not create a filtering wrapper around the Codebase as the classes to which this
@@ -141,7 +141,7 @@ class FilteringApiVisitor(
     override fun afterVisitClass(cls: ClassItem) {
         // Consistency check to make sure that the visitClass/afterVisitClass are called correctly.
         if (currentClassItem?.delegate !== cls)
-            throw IllegalStateException("Expected ${currentClassItem?.delegate}, found ${cls}")
+            throw IllegalStateException("Expected ${currentClassItem?.delegate}, found $cls")
 
         // Visit the class after its contents.
         delegate.afterVisitClass(currentClassItem!!)
@@ -259,7 +259,7 @@ class FilteringApiVisitor(
                 .toList()
 
         override fun fields(): List<FieldItem> =
-            delegate.allFilteredFields(filterReference).map { FilteringFieldItem(it) }
+            delegate.filteredFields(filterReference).map { FilteringFieldItem(it) }.toList()
 
         override val aliasedType: TypeItem
             get() = delegate.aliasedType.transform(typeAnnotationFilter)
@@ -316,6 +316,8 @@ class FilteringApiVisitor(
      */
     private inner class FilteringMethodItem(private val delegate: MethodItem) :
         MethodItem by delegate {
+
+        override fun type() = returnType()
 
         override fun returnType() = filteredReturnType(delegate)
 

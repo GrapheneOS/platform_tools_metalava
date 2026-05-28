@@ -198,14 +198,19 @@ class ConvertJarsToSignatureFiles(
             ApiPredicate.Config(
                 addAdditionalOverrides = fileFormat[ADD_ADDITIONAL_OVERRIDES],
             )
-        val apiFilters = ApiType.PUBLIC_API.getApiFilters(apiPredicateConfig)
+        val apiFilters =
+            if (jarCodebase.preFiltered) {
+                // Pre-filtered so does not need any filters.
+                null
+            } else {
+                ApiType.PUBLIC_API.getApiFilters(apiPredicateConfig)
+            }
 
         val jarCodebaseFragment =
             createCodebaseFragmentForSignatureFile(
                 jarCodebase,
                 fileFormat = fileFormat,
                 apiFilters = apiFilters,
-                preFiltered = jarCodebase.preFiltered,
                 showUnannotated = false,
             )
 

@@ -154,14 +154,6 @@ interface Codebase : ClassPathResolver, AnnotationContext {
 
         /** Whether items on the class path can be hidden, e.g. by a --hide-annotation. */
         val hideItemsOnClassPath: Boolean = true,
-
-        /**
-         * Controls whether the `inlineInheritedFields` parameter of [ClassItem.filteredFields] has
-         * any effect.
-         *
-         * If this is `true` then it does, otherwise it does not.
-         */
-        val honorInlineInheritedFieldsInFilteredFields: Boolean = true,
     ) {
         companion object {
             /**
@@ -179,12 +171,23 @@ interface Codebase : ClassPathResolver, AnnotationContext {
             item: Item?,
             inherit: Boolean = true,
         ): Item? {
-            return oldCodebase?.let {
-                item?.findCorrespondingItemIn(
-                    oldCodebase,
-                    superMethods = inherit,
-                    duplicate = inherit,
-                )
+            val oldItem =
+                oldCodebase?.let {
+                    item?.findCorrespondingItemIn(
+                        oldCodebase,
+                        superMethods = inherit,
+                        duplicate = inherit,
+                    )
+                }
+            // If this is an expect in the old codebase and an actual in the new one, do not treat
+            // it as previously released because the actual definition may have a different
+            // signature from the expect with a different set of issues to report.
+            return if (
+                oldItem?.modifiers?.isExpect() == true && item?.modifiers?.isActual() == true
+            ) {
+                null
+            } else {
+                oldItem
             }
         }
 
