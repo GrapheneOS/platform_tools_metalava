@@ -86,6 +86,17 @@ sealed interface ApiSurfaces {
         val DEFAULT = create()
     }
 
+    /** Create an [ApiVariantSet] from a vararg array of [variants]. */
+    fun createVariantSet(vararg variants: ApiVariant) = createVariantSet(variants.asList())
+
+    /** Create an [ApiVariantSet] from a list of [variants]. */
+    fun createVariantSet(variants: List<ApiVariant>) =
+        ApiVariantSet.build(this) {
+            for (variant in variants) {
+                add(variant)
+            }
+        }
+
     /**
      * Provides support for creating a more complicated [ApiSurfaces] instance than is supported by
      * [create].
@@ -237,11 +248,15 @@ private class DefaultApiSurface(
 
     override val variantSet =
         // Create an ApiVariantSet that contains all ApiVariants in this surface.
-        ApiVariantSet.build(surfaces) {
-            for (variant in variants) {
-                add(variant)
-            }
-        }
+        surfaces.createVariantSet(variants)
+
+    override val defaultVariantSet =
+        // Create an ApiVariantSet that contains all default ApiVariants in this surface.
+        surfaces.createVariantSet(variants.filter { it.type.isDefault })
+
+    override val narrowerSurfaces: Set<ApiSurface> = extends?.includedSurfaces ?: emptySet()
+
+    override val includedSurfaces = narrowerSurfaces + this
 
     override fun variantFor(type: ApiVariantType): ApiVariant {
         return variants[type.ordinal]
