@@ -49,6 +49,7 @@ object Issues {
     // doesn't distinguish those cases.
     val ADDED_FIELD by Issue(Severity.HIDDEN, Category.OTHER_COMPATIBILITY)
     val ADDED_INTERFACE by Issue(Severity.HIDDEN, Category.OTHER_COMPATIBILITY)
+    val ADDED_PROPERTY by Issue(Severity.HIDDEN, Category.OTHER_COMPATIBILITY)
     // This refers to removing usage of an `--api-compat-annotation` (not removing a definition)
     val REMOVED_ANNOTATION by Issue(Severity.ERROR, Category.OTHER_COMPATIBILITY)
     val REMOVED_PACKAGE by Issue(Severity.ERROR, Category.BINARY_AND_SOURCE_COMPATIBILITY)
@@ -57,6 +58,7 @@ object Issues {
     val REMOVED_FIELD by Issue(Severity.ERROR, Category.BINARY_AND_SOURCE_COMPATIBILITY)
     val REMOVED_INTERFACE by Issue(Severity.ERROR, Category.BINARY_AND_SOURCE_COMPATIBILITY)
     val REMOVED_TYPE_ALIAS by Issue(Severity.ERROR, Category.SOURCE_COMPATIBILITY_ONLY)
+    val REMOVED_PROPERTY by Issue(Severity.ERROR, Category.SOURCE_COMPATIBILITY_ONLY)
     val CHANGED_STATIC by Issue(Severity.ERROR, Category.BINARY_AND_SOURCE_COMPATIBILITY)
     val ADDED_FINAL by Issue(Severity.ERROR, Category.BINARY_AND_SOURCE_COMPATIBILITY)
     val CHANGED_VOLATILE by Issue(Severity.ERROR, Category.OTHER_COMPATIBILITY)
@@ -72,6 +74,7 @@ object Issues {
     val CHANGED_NATIVE by Issue(Severity.HIDDEN, Category.OTHER_COMPATIBILITY)
     val CHANGED_CLASS by Issue(Severity.ERROR, Category.BINARY_AND_SOURCE_COMPATIBILITY)
     val CHANGED_DEPRECATED by Issue(Severity.HIDDEN, Category.SOURCE_COMPATIBILITY_ONLY)
+    val CHANGED_ANNOTATION_RETENTION by Issue(Severity.ERROR, Category.OTHER_COMPATIBILITY)
     val ADDED_FINAL_UNINSTANTIABLE by Issue(Severity.HIDDEN, Category.OTHER_COMPATIBILITY)
     val REMOVED_FINAL by Issue(Severity.ERROR, Category.BINARY_COMPATIBILITY_ONLY)
     val REMOVED_FINAL_STRICT by Issue(Severity.ERROR, Category.OTHER_COMPATIBILITY)
@@ -79,6 +82,7 @@ object Issues {
     val REMOVED_DEPRECATED_METHOD by Issue(REMOVED_METHOD, Category.BINARY_AND_SOURCE_COMPATIBILITY)
     val REMOVED_DEPRECATED_FIELD by Issue(REMOVED_FIELD, Category.BINARY_AND_SOURCE_COMPATIBILITY)
     val ADDED_ABSTRACT_METHOD by Issue(Severity.ERROR, Category.BINARY_AND_SOURCE_COMPATIBILITY)
+    val ADDED_ABSTRACT_PROPERTY by Issue(Severity.ERROR, Category.SOURCE_COMPATIBILITY_ONLY)
     val ADDED_REIFIED by Issue(Severity.ERROR, Category.BINARY_COMPATIBILITY_ONLY)
     val REMOVED_JVM_DEFAULT_WITH_COMPATIBILITY by
         Issue(Severity.ERROR, Category.BINARY_COMPATIBILITY_ONLY)
@@ -86,8 +90,20 @@ object Issues {
     val REMOVED_FROM_JAVA by Issue(Severity.ERROR, Category.SOURCE_COMPATIBILITY_ONLY)
     val REMOVED_FROM_KOTLIN by Issue(Severity.ERROR, Category.SOURCE_COMPATIBILITY_ONLY)
 
+    // Multiplatform-specific compatibility issues
+    val REMOVED_SOURCE_SET by Issue(Severity.ERROR, Category.SOURCE_COMPATIBILITY_ONLY)
+    val ADDED_SOURCE_SET by Issue(Severity.INFO, Category.SOURCE_COMPATIBILITY_ONLY)
+
     // Issues in javadoc generation
-    val UNRESOLVED_LINK by Issue(Severity.ERROR, Category.DOCUMENTATION)
+    val INVALID_JAVADOC by Issue(Severity.WARNING_ERROR_WHEN_NEW, Category.DOCUMENTATION)
+    val INVALID_IF_TAG by Issue(Severity.ERROR, Category.DOCUMENTATION)
+    val INVALID_JAVADOC_EXPR by Issue(Severity.ERROR, Category.DOCUMENTATION)
+    val MALFORMED_DOC_REFERENCE by Issue(Severity.WARNING_ERROR_WHEN_NEW, Category.DOCUMENTATION)
+    val INVALID_BLOCK_TAG_USE by Issue(Severity.ERROR, Category.DOCUMENTATION)
+    val INVALID_TAG_FORM by Issue(Severity.WARNING_ERROR_WHEN_NEW, Category.DOCUMENTATION)
+    val UNCLOSED_INLINE_TAG by Issue(Severity.ERROR, Category.DOCUMENTATION)
+    val UNRESOLVED_LINK by Issue(Severity.WARNING_ERROR_WHEN_NEW, Category.DOCUMENTATION)
+    val INVALID_DOC_THROWS_TYPE by Issue(Severity.ERROR, Category.DOCUMENTATION)
     val UNAVAILABLE_SYMBOL by Issue(Severity.WARNING, Category.DOCUMENTATION)
     val HIDDEN_SUPERCLASS by Issue(Severity.WARNING, Category.DOCUMENTATION)
     val DEPRECATED by Issue(Severity.HIDDEN, Category.DOCUMENTATION)
@@ -98,11 +114,31 @@ object Issues {
     val NULLABLE by Issue(Severity.HIDDEN, Category.DOCUMENTATION)
     val INT_DEF by Issue(Severity.HIDDEN, Category.DOCUMENTATION)
     val REQUIRES_PERMISSION by Issue(Severity.ERROR, Category.DOCUMENTATION)
+    val REQUIRES_SYSTEM_PERMISSION by Issue(Severity.HIDDEN, Category.DOCUMENTATION)
     val BROADCAST_BEHAVIOR by Issue(Severity.ERROR, Category.DOCUMENTATION)
     val SDK_CONSTANT by Issue(Severity.ERROR, Category.DOCUMENTATION)
     val TODO by Issue(Severity.ERROR, Category.DOCUMENTATION)
+    val INVALID_DEVICE_POLICY_ANNOTATION by Issue(Severity.ERROR, Category.DOCUMENTATION)
+
+    // Record related issues
+    val USING_JAVA_LANG_RECORD by Issue(Severity.ERROR, Category.API_LINT)
+    val HIDING_RECORD_COMPONENT by Issue(Severity.ERROR, Category.API_LINT)
+    val ARRAY_RECORD_COMPONENT by Issue(Severity.ERROR, Category.API_LINT)
+    val ADDED_RECORD_COMPONENT by Issue(Severity.ERROR, Category.BINARY_AND_SOURCE_COMPATIBILITY)
+    val REMOVED_RECORD_COMPONENT by Issue(Severity.ERROR, Category.BINARY_AND_SOURCE_COMPATIBILITY)
+    val CHANGED_RECORD_COMPONENT by Issue(Severity.ERROR, Category.BINARY_AND_SOURCE_COMPATIBILITY)
+
+    // Sealed related issues (in alphabetical order).
+    val ADDED_SEALED by Issue(Severity.ERROR, Category.SOURCE_COMPATIBILITY_ONLY)
+    val ADDED_SUBCLASS_TO_SEALED_CLASS by Issue(Severity.ERROR, Category.SOURCE_COMPATIBILITY_ONLY)
+    val CONCRETE_SEALED_CLASS by Issue(Severity.WARNING, Category.API_LINT)
+    val EXHAUSTIVE_SEALED_CLASS by Issue(Severity.WARNING, Category.API_LINT)
+    val SEALED_CLASS_EXHAUSTIVITY_CHANGED by
+        Issue(Severity.ERROR, Category.SOURCE_COMPATIBILITY_ONLY)
 
     // Metalava warnings (not from doclava)
+    val INVALID_ANNOTATION_BINDING by Issue(Severity.ERROR, Category.API_LINT)
+    val MISSING_REQUIRED_ATTRIBUTE by Issue(Severity.ERROR, Category.API_LINT)
 
     val INVALID_FEATURE_ENFORCEMENT by Issue(Severity.ERROR, Category.DOCUMENTATION)
 
@@ -110,10 +146,10 @@ object Issues {
     val MULTIPLE_THREAD_ANNOTATIONS by Issue(Severity.ERROR, Category.DOCUMENTATION)
     val INVALID_NULL_CONVERSION by Issue(Severity.ERROR, Category.SOURCE_COMPATIBILITY_ONLY)
     val PARAMETER_NAME_CHANGE by Issue(Severity.ERROR, Category.SOURCE_COMPATIBILITY_ONLY)
+    val PARAMETER_KIND_CHANGE by Issue(Severity.ERROR, Category.SOURCE_COMPATIBILITY_ONLY)
     val OPERATOR_REMOVAL by Issue(Severity.ERROR, Category.SOURCE_COMPATIBILITY_ONLY)
     val INFIX_REMOVAL by Issue(Severity.ERROR, Category.SOURCE_COMPATIBILITY_ONLY)
     val VARARG_REMOVAL by Issue(Severity.ERROR, Category.BINARY_AND_SOURCE_COMPATIBILITY)
-    val ADD_SEALED by Issue(Severity.ERROR, Category.SOURCE_COMPATIBILITY_ONLY)
     val FUN_REMOVAL by Issue(Severity.ERROR, Category.SOURCE_COMPATIBILITY_ONLY)
     // Removing an API from the checked surface isn't itself breaking, but it could allow both
     // binary and source breaking changes to be made to the API in the future.
@@ -122,14 +158,20 @@ object Issues {
     val SUPERFLUOUS_PREFIX by Issue(Severity.WARNING)
     val HIDDEN_TYPEDEF_CONSTANT by Issue(Severity.ERROR)
     val INTERNAL_ERROR by Issue(Severity.ERROR)
-    val RETURNING_UNEXPECTED_CONSTANT by Issue(Severity.WARNING)
     val BOTH_PACKAGE_INFO_AND_HTML by Issue(Severity.WARNING, Category.DOCUMENTATION)
+
+    val MISSING_ANNOTATIONS_XML_ITEM by Issue(Severity.HIDDEN, Category.API_LINT)
     val UNMATCHED_MERGE_ANNOTATION by Issue(Severity.ERROR, Category.API_LINT)
     val INCONSISTENT_MERGE_ANNOTATION by Issue(Severity.WARNING_ERROR_WHEN_NEW, Category.API_LINT)
+
     // The plan is for this to be set as an error once (1) existing code is marked as @deprecated
     // and (2) the principle is adopted by the API council
     val REFERENCES_DEPRECATED by Issue(Severity.HIDDEN, Category.API_LINT)
+
     val UNHIDDEN_SYSTEM_API by Issue(Severity.ERROR, Category.API_LINT)
+    val HIDDEN_SHOW_ANNOTATION by Issue(Severity.WARNING_ERROR_WHEN_NEW, Category.API_LINT)
+    val OVERLAPPING_API_SURFACES by Issue(Severity.WARNING_ERROR_WHEN_NEW, Category.API_LINT)
+
     val SHOWING_MEMBER_IN_HIDDEN_CLASS by Issue(Severity.ERROR, Category.API_LINT)
     val INVALID_NULLABILITY_ANNOTATION by Issue(Severity.ERROR)
     val REFERENCES_HIDDEN by Issue(Severity.ERROR, Category.API_LINT)
@@ -156,6 +198,7 @@ object Issues {
     val COMPILE_TIME_CONSTANT by Issue(Severity.ERROR, Category.API_LINT)
     val SINGULAR_CALLBACK by Issue(Severity.ERROR, Category.API_LINT)
     val CALLBACK_NAME by Issue(Severity.WARNING, Category.API_LINT)
+    val TYPE_PARAMETER_NAME by Issue(Severity.WARNING_ERROR_WHEN_NEW, Category.API_LINT)
     // Obsolete per https://s.android.com/api-guidelines.
     val CALLBACK_INTERFACE by Issue(Severity.HIDDEN, Category.API_LINT)
     val CALLBACK_METHOD_NAME by Issue(Severity.ERROR, Category.API_LINT)
@@ -225,7 +268,6 @@ object Issues {
     val SAM_SHOULD_BE_LAST by Issue(Severity.WARNING, Category.API_LINT)
     val MISSING_JVMSTATIC by Issue(Severity.WARNING, Category.API_LINT)
     val DEFAULT_VALUE_CHANGE by Issue(Severity.ERROR, Category.SOURCE_COMPATIBILITY_ONLY)
-    val DOCUMENT_EXCEPTIONS by Issue(Severity.ERROR, Category.API_LINT)
     val FORBIDDEN_SUPER_CLASS by Issue(Severity.ERROR, Category.API_LINT)
     val MISSING_NULLABILITY by Issue(Severity.ERROR, Category.API_LINT)
     // This issue must be manually enabled
@@ -246,15 +288,35 @@ object Issues {
     val ASYNC_SUFFIX_FUTURE by Issue(Severity.ERROR, Category.API_LINT)
     val GENERIC_CALLBACKS by Issue(Severity.ERROR, Category.API_LINT)
     val KOTLIN_DEFAULT_PARAMETER_ORDER by Issue(Severity.ERROR, Category.API_LINT)
+
     val UNFLAGGED_API by Issue(Severity.HIDDEN, Category.API_LINT)
-    val FLAGGED_API_LITERAL by Issue(Severity.WARNING_ERROR_WHEN_NEW, Category.API_LINT)
+    val FLAGGED_API_LITERAL by Issue(Severity.ERROR, Category.API_LINT)
+    val UNEXPORTED_FLAGGED_API by Issue(Severity.WARNING_ERROR_WHEN_NEW, Category.API_LINT)
+    val MULTIPLE_FLAGGING by Issue(Severity.ERROR, Category.API_LINT)
+
+    val NO_PREVIOUSLY_RELEASED_API by Issue(Severity.ERROR, Category.API_LINT)
+
     val GETTER_SETTER_NULLABILITY by Issue(Severity.WARNING_ERROR_WHEN_NEW, Category.API_LINT)
     val CONDITIONAL_REQUIRES_PERMISSION_NOT_EXPLAINED by Issue(Severity.HIDDEN, Category.API_LINT)
     val VALUE_CLASS_DEFINITION by Issue(Severity.ERROR, Category.API_LINT)
     val MISSING_ENVIRONMENTS_VALUE by Issue(Severity.ERROR, Category.API_LINT)
-    val MISSING_FROM_VALUE by Issue(Severity.ERROR, Category.API_LINT)
     val INHERIT_CHANGES_SIGNATURE by Issue(Severity.WARNING_ERROR_WHEN_NEW)
     val DATA_CLASS_DEFINITION by Issue(Severity.HIDDEN, Category.API_LINT)
+    // TODO(b/165356974): set this to error once AndroidX selectively opts-in for projects that
+    // target Java
+    val FACADE_CLASS_JVM_NAME by Issue(Severity.HIDDEN, Category.API_LINT)
+    val VALUE_CLASS_USAGE_WITHOUT_JVM_NAME by Issue(Severity.HIDDEN, Category.API_LINT)
+    val VALUE_CLASS_USAGE_FROM_CONSTRUCTOR by Issue(Severity.HIDDEN, Category.API_LINT)
+    val TYPEALIAS_DEFINITION by Issue(Severity.ERROR, Category.API_LINT)
+
+    val KMP_DEPRECATION_MISMATCH by Issue(Severity.ERROR, Category.API_LINT)
+    val KMP_VISIBILITY_MISMATCH by Issue(Severity.ERROR, Category.API_LINT)
+    val KMP_MODIFIER_MISMATCH by Issue(Severity.ERROR, Category.API_LINT)
+    val KMP_HIDE_SHOW_ANNOTATION_MISMATCH by Issue(Severity.ERROR, Category.API_LINT)
+    val KMP_EXPERIMENTAL_MISMATCH by Issue(Severity.ERROR, Category.API_LINT)
+    val KMP_REIFIED_MISMATCH by Issue(Severity.ERROR, Category.API_LINT)
+    val KMP_ORIGIN_MISMATCH by Issue(Severity.ERROR, Category.API_LINT)
+    val KMP_SIGNATURE_CLASH by Issue(Severity.ERROR, Category.API_LINT)
 
     fun findIssueById(id: String?): Issue? {
         return nameToIssue[id]
