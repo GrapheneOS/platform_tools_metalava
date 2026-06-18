@@ -112,20 +112,16 @@ class LongPolicyAnnotationHandlerTest : DriverTest() {
                          *    </td>
                          *  </tr>
                          *  <tr>
-                         *    <td>Affected Resource</td>
-                         *    <td>Device Wide</td>
-                         *  </tr>
-                         *  <tr>
-                         *    <td>Resolution Mechanism</td>
-                         *    <td>custom</td>
+                         *    <td>Resources affected</td>
+                         *    <td>This policy takes effect device-wide, so it affects all users.</td>
                          *  </tr>
                          *  <tr>
                          *    <td>Policy value</td>
                          *    <td>
                          *      <code>Long</code> with the following restrictions:
                          *      <ul>
-                         *        <li>Min Value: 10</li>
-                         *        <li>Max Value: 100</li>
+                         *        <li>Minimum value 10</li>
+                         *        <li>Maximum value 100</li>
                          *      </ul>
                          *    </td>
                          *  </tr>
