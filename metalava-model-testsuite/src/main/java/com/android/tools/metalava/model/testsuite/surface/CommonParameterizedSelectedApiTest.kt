@@ -246,6 +246,70 @@ class CommonParameterizedSelectedApiTest : BaseModelTest() {
                         """,
                 )
             }
+
+            buildTests(
+                name = "public class in package private class",
+                surfaceRules = publicSystemModuleRules,
+                sources =
+                    listOf(
+                        java(
+                            """
+                                package test.pkg;
+                                class Outer {
+                                    public class Inner {
+                                        public Inner() {}
+                                        public void method() {}
+                                    }
+                                }
+                            """
+                        ),
+                    ),
+            ) {
+                surfaceTest(
+                    surface = "public",
+                    expected =
+                        """
+                            package test.pkg - ApiVariantSet[]
+                              class test.pkg.Outer - ApiVariantSet[]
+                                constructor test.pkg.Outer() - ApiVariantSet[]
+                                class test.pkg.Outer.Inner - ApiVariantSet[]
+                                  constructor test.pkg.Outer.Inner() - ApiVariantSet[]
+                                  method test.pkg.Outer.Inner.method() - ApiVariantSet[]
+                        """,
+                )
+            }
+
+            buildTests(
+                name = "package private class in public class",
+                surfaceRules = publicSystemModuleRules,
+                sources =
+                    listOf(
+                        java(
+                            """
+                                package test.pkg;
+                                public class Outer {
+                                    class Inner {
+                                        public Inner() {}
+                                        public void method() {}
+                                    }
+                                }
+                            """
+                        ),
+                    ),
+            ) {
+                surfaceTest(
+                    surface = "public",
+                    expected =
+                        """
+                            package test.pkg - ApiVariantSet[public(C)]
+                              class test.pkg.Outer - ApiVariantSet[public(C)]
+                                constructor test.pkg.Outer() - ApiVariantSet[public(C)]
+                                class test.pkg.Outer.Inner - ApiVariantSet[]
+                                  constructor test.pkg.Outer.Inner() - ApiVariantSet[]
+                                  method test.pkg.Outer.Inner.method() - ApiVariantSet[]
+                        """,
+                )
+            }
         }
     }
 
